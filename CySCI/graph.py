@@ -3,8 +3,6 @@ from scipy.stats import rankdata
 from PyCytoData import PyCytoData
 import numpy as np
 
-from CySCI import PyCySCIData
-
 from numpy.typing import NDArray
 from typing import Literal
 
@@ -12,14 +10,18 @@ from typing import Literal
 class NNGraph():
     
     def __init__(self,
-                 data: PyCySCIData,
+                 data1: PyCytoData,
+                 data2: PyCytoData,
+                 shared_channels: NDArray,
                  n_neighbors: int = 5,
                  metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'] = "spearman"):
         
         """A Nearest Neighborhood graph.
         """
         
-        self.data: PyCySCIData = data
+        self.data1: PyCytoData = data1
+        self.data2: PyCytoData = data2
+        self.shared_channels: NDArray = shared_channels
         self.n_neighbors: int = n_neighbors
         self.metric: Literal['angular', 'euclidean', 'manhattan', 'hamming', 'dot'] = "angular" if metric == "spearman" else metric
         self.rank: bool = True if metric == "spearman" else False
@@ -109,26 +111,26 @@ class NNGraph():
 
     def fit_transform(self):
         if self.metric == "spearman":
-            self.data.data1.expression_matrix = rankdata(self.data.data1.expression_matrix, axis = 1)
-            self.data.data1.expression_matrix = self.data.data1.expression_matrix - np.mean(self.data.data1.expression_matrix, axis = 1)
-            self.data.data2.expression_matrix = rankdata(self.data.data2.expression_matrix, axis = 1)
-            self.data.data2.expression_matrix = self.data.data2.expression_matrix - np.mean(self.data.data1.expression_matrix, axis = 1)
+            self.data1.expression_matrix = rankdata(self.data1.expression_matrix, axis = 1)
+            self.data1.expression_matrix = self.data1.expression_matrix - np.mean(self.data1.expression_matrix, axis = 1)
+            self.data2.expression_matrix = rankdata(self.data2.expression_matrix, axis = 1)
+            self.data2.expression_matrix = self.data2.expression_matrix - np.mean(self.data1.expression_matrix, axis = 1)
         
-        data1_shared = self.data.data1.subset(channels = self.data.shared_channels, in_place=False)
-        data2_shared = self.data.data2.subset(channels = self.data.shared_channels, in_place=False)
+        data1_shared = self.data1.subset(channels = self.shared_channels, in_place=False)
+        data2_shared = self.data2.subset(channels = self.shared_channels, in_place=False)
         assert data1_shared is not None
         assert data2_shared is not None
         
         # Construct Graphs
-        G1 = self._build_annoy(self.data.data1, self.data.data1, metric = self.metric)
-        G2 = self._build_annoy(self.data.data2, self.data.data2, metric = self.metric)
-        G2 += self.data.data1.n_cells
+        G1 = self._build_annoy(self.data1, self.data1, metric = self.metric)
+        G2 = self._build_annoy(self.data2, self.data2, metric = self.metric)
+        G2 += self.data1.n_cells
         G12 = self._build_annoy(data1_shared, data2_shared, metric = self.metric)
-        G12 += self.data.data1.n_cells
         G21 = self._build_annoy(data2_shared, data1_shared, metric = self.metric)
+        G21 += self.data1.n_cells 
          
         graph = np.vstack((np.hstack((G1, G21)), np.hstack((G12, G2))))
-        graph = self._build_edge_index(graph, self.data.data1.n_cells + self.data.data2.n_cells)
+        graph = self._build_edge_index(graph, self.data1.n_cells + self.data2.n_cells)
         
         return graph
         
