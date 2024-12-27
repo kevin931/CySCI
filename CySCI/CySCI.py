@@ -8,7 +8,7 @@ from CySCI.graph import NNGraph
 from PyCytoData import PyCytoData
 
 from numpy.typing import NDArray, ArrayLike
-from typing import Literal, Optional
+from typing import Literal, Optional, Self
 
 
 class PyCySCIData:
@@ -17,6 +17,7 @@ class PyCySCIData:
         
         self.data1: PyCytoData = data1
         self.data2: PyCytoData = data2
+        self.device: str|torch.device = device
         
         # We need lineage channels
         if self.data1.lineage_channels is None:
@@ -65,9 +66,9 @@ class PyCySCIData:
         self.test: torch.Tensor
         self.valid: torch.Tensor
         
-        self.train_labels = self.cell_types_int.index_select(0, self.train)
-        self.val_labels = self.cell_types_int.index_select(0, self.valid)
-        self.test_labels = self.cell_types_int.index_select(0, self.test)
+        self.train_labels: torch.Tensor
+        self.val_labels: torch.Tensor
+        self.test_labels: torch.Tensor
         
         # Metrics
         self.metrics: dict[str, Optional[float]] = {"Train Acc": None,
@@ -75,21 +76,49 @@ class PyCySCIData:
                                                     "Valid Acc": None}
         
         
-    def train_test_val_split(self, train_pct: float, valid_pct: float, test_pct: float):
+    def train_test_val_split(self, train_pct: float, valid_pct: float, test_pct: float, stratified: bool = True):
         
         assert np.isclose(train_pct + valid_pct + test_pct, 1)
         
         indices = np.arange(self.n_cells)
         np.random.shuffle(indices)
         
-        self.train = torch.tensor(indices[:int(train_pct*len(indices))], device=self.device, dtype=torch.long)
-        self.valid = torch.tensor(indices[int((train_pct + test_pct)*len(indices)):], device=self.device, dtype=torch.long)
-        self.test = torch.tensor(indices[int(train_pct*len(indices)):int((train_pct + test_pct)*len(indices))], device=self.device, dtype=torch.long)
+        if stratified:
+            cell_types = self.cell_types_int[indices]
+            _, counts = np.unique(self.cell_types_int, return_counts=True)
+            
+            train_counts: NDArray = np.round(counts*train_pct).astype(int)
+            test_counts: NDArray = np.round(counts*test_pct).astype(int)
+            current_counts: NDArray = np.zeros((self.n_cell_types), dtype=np.int_)
+            status: NDArray = np.empty((self.n_cells), dtype=np.int_)
+            
+            for i in range(self.n_cells):
+                ct: int = int(cell_types[i])
+                current_counts[ct] += 1
+                
+                if (current_counts[ct] <= train_counts[ct]):
+                    status[i] = 0
+                elif (current_counts[ct] <= train_counts[ct] + test_counts[ct]):
+                    status[i] = 1
+                else:
+                    status[i] = 2
+                    
+            self.train = torch.tensor(indices[status == 0], device=self.device, dtype=torch.long)
+            self.test = torch.tensor(indices[status == 1], device=self.device, dtype=torch.long)
+            self.valid = torch.tensor(indices[status == 2], device=self.device, dtype=torch.long)
+                
+        else:
+            self.train = torch.tensor(indices[:int(train_pct*len(indices))], device=self.device, dtype=torch.long)
+            self.valid = torch.tensor(indices[int((train_pct + test_pct)*len(indices)):], device=self.device, dtype=torch.long)
+            self.test = torch.tensor(indices[int(train_pct*len(indices)):int((train_pct + test_pct)*len(indices))], device=self.device, dtype=torch.long)
+            
+        self.train_labels = self.cell_types_int.index_select(0, self.train)
+        self.val_labels = self.cell_types_int.index_select(0, self.valid)
+        self.test_labels = self.cell_types_int.index_select(0, self.test)
         
         return self
         
         
-    
     def train_CySCI(self,
                     n_neighbors: int,
                     metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
@@ -234,40 +263,10 @@ class PyCySCIData:
             self.cell_types_id[types] = counter
             counter +=1        
         return np.array([self.cell_types_id[x] for x in self.cell_types])
-    
 
-
-    # def train_test_valid_split(self):
         
         
-    #     train_indices = []
-    #     val_indices = []
-    #     test_indices = []
-    #     for t in range(len(source_indices)-1):
-    #         s, e = source_indices[t], source_indices[t+1]
-    #         label_dist_se = dict()
-    #         for index in range(s, e):
-    #             label = node_labels[index]
-    #             if label not in label_dist_se:
-    #                 label_dist_se[label] = []
-    #             label_dist_se[label].append(index)
 
-    #         for label, indices in label_dist_se.items():
-    #             # exclude data of unassigned for training and validation
-    #             if label == 6:
-    #                 n_train = 0
-    #                 n_val = 0
-    #             else:
-    #                 num = len(indices)
-    #                 n_train = int(num * train_ratio)
-    #                 n_val = int(num * val_ratio)
-
-    #             r_indices = list(indices)
-    #             random.Random(random_state).shuffle(r_indices)
-    #             train_indices += r_indices[:n_train]
-    #             val_indices += r_indices[n_train:n_train+n_val]
-    #             test_indices += r_indices[n_train+n_val:]
-    #     return train_indices, val_indices, test_indices
         
 
 
