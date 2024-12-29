@@ -3,15 +3,13 @@ import torch.nn as nn
 
 
 class GAT(torch.nn.Module):
-    """
-    I've added 3 GAT implementations - some are conceptually easier to understand some are more efficient.
-
-    The most interesting and hardest one to understand is implementation #3.
-    Imp1 and imp2 differ in subtle details but are basically the same thing.
-
-    Tip on how to approach this:
-        understand implementation 2 first, check out the differences it has with imp1, and finally tackle imp #3.
-
+    """GAT implementation in Pytorch.
+    
+    This is an implementation of the Graphical Attention Network (GAT) first propsed by XXX, and this implementation
+    is adapted from Aleksa Gordić's codes in for Pytorch (https://github.com/gordicaleksa/pytorch-GAT).
+    Specifically, we use Implementation 3 of the project, and many unnecessary codes have been removed.
+    
+    For useage, please use the PyCySCIData class.
     """
 
     def __init__(self, num_of_layers, num_heads_per_layer, num_features_per_layer, add_skip_connection=True, bias=True,
@@ -19,7 +17,6 @@ class GAT(torch.nn.Module):
         super().__init__()
         assert num_of_layers == len(num_heads_per_layer) == len(num_features_per_layer) - 1, f'Enter valid arch params.'
 
-        # GATLayer = get_layer_type(layer_type)  # fetch one of 3 available implementations
         num_heads_per_layer = [1] + num_heads_per_layer  # trick - so that I can nicely create GAT layers below
 
         gat_layers = []  # collect GAT layers
@@ -71,11 +68,6 @@ class GATLayer(torch.nn.Module):
         # (denoted as "a" in the paper) and bias (not mentioned in the paper but present in the official GAT repo)
         #
 
-        # if layer_type == LayerType.IMP1:
-        #     # Experimenting with different options to see what is faster (tip: focus on 1 implementation at a time)
-        #     self.proj_param = nn.Parameter(torch.Tensor(num_of_heads, num_in_features, num_out_features))
-        # else:
-        #     # You can treat this one matrix as num_of_heads independent W matrices
         self.linear_proj = nn.Linear(num_in_features, num_of_heads * num_out_features, bias=False)
 
         # After we concatenate target node (node i) and source node (node j) we apply the additive scoring function
@@ -85,10 +77,6 @@ class GATLayer(torch.nn.Module):
         # we instead do a dot product between x and "a_left" and y and "a_right" and we sum them up
         self.scoring_fn_target = nn.Parameter(torch.Tensor(1, num_of_heads, num_out_features))
         self.scoring_fn_source = nn.Parameter(torch.Tensor(1, num_of_heads, num_out_features))
-
-        # if layer_type == LayerType.IMP1:  # simple reshape in the case of implementation 1
-        #     self.scoring_fn_target = nn.Parameter(self.scoring_fn_target.reshape(num_of_heads, num_out_features, 1))
-        #     self.scoring_fn_source = nn.Parameter(self.scoring_fn_source.reshape(num_of_heads, num_out_features, 1))
 
         # Bias is definitely not crucial to GAT - feel free to experiment (I pinged the main author, Petar, on this one)
         if bias and concat:
