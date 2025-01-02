@@ -16,7 +16,7 @@ def read_PyCytoData(path: str) -> PyCytoData:
     co: str    
     for co in df.columns:
         names_lineage: list[str] = re.split("^Lineage_", co)
-        names_instrument: list[str] = re.split("=^Instrument_", co)
+        names_instrument: list[str] = re.split("^Instrument_", co)
         
         if len(names_lineage) == 2:
             lineage_channels.append(co)
