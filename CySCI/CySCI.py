@@ -50,8 +50,9 @@ class PyCySCIData:
         
         # Cell Types
         self.cell_types: NDArray = np.concatenate([self.data1.cell_types, self.data2.cell_types])
-        self.cell_types_id: dict = {}
-        self.cell_types_int = torch.tensor(self._cell_types_to_int(), dtype=torch.long, device=self.device)
+        self.cell_types_id: dict[str, int] = {}
+        self.cell_types_int: torch.Tensor = torch.tensor(self._cell_types_to_int(), dtype=torch.long, device=self.device)
+        self.cell_types_id_reverse: dict[int, str] = dict((v,k) for k,v in self.cell_types_id.items())
         self.n_cell_types: int = len(self.cell_types_id)
         
         # Attributes
@@ -230,13 +231,13 @@ class PyCySCIData:
         
         # Validation Accuracy
         class_predictions = torch.argmax(scores, dim=-1)
-        accuracy = torch.sum(torch.eq(class_predictions, self.test_labels).long()).item() / len(self.test_labels)
-        self.metrics["Test Acc"] = accuracy
+        # accuracy = torch.sum(torch.eq(class_predictions, self.test_labels).long()).item() / len(self.test_labels)
+        # self.metrics["Test Acc"] = accuracy
         
-        if verbose:
-            print(f'GAT test set acc={accuracy}')
+        # if verbose:
+        #     print(f'GAT test set acc={accuracy}')
     
-        return self
+        return class_predictions
         
 
     @property 
@@ -273,6 +274,8 @@ class PyCySCIData:
         unique_types = np.unique(self.cell_types)
         counter: int = 0
         for types in unique_types:
+            if types == "unassigned":
+                self.cell_types_id[types] = len(unique_types)
             self.cell_types_id[types] = counter
             counter +=1        
         return np.array([self.cell_types_id[x] for x in self.cell_types])
