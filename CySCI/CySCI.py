@@ -13,11 +13,37 @@ from typing import Literal, Optional, Self
 
 class PyCySCIData:
     
-    def __init__(self, data1: PyCytoData, data2: PyCytoData, shared_channels: Optional[ArrayLike] = None, device: str|torch.device = "cpu"):
+    def __init__(self,
+                 data1: PyCytoData,
+                 data2: PyCytoData,
+                 shared_channels: Optional[ArrayLike] = None,
+                 exclude_cell_types: Optional[ArrayLike] = None,
+                 device: str|torch.device = "cpu"):
         
         self.data1: PyCytoData = data1
         self.data2: PyCytoData = data2
         self.device: str|torch.device = device
+        self.index: NDArray = np.concatenate((np.arange(data1.n_cells), np.arange(data2.n_cells) + data1.n_cells))
+        
+        # Finding shared cell types
+        cell_types1: NDArray = np.unique(self.data1.cell_types)
+        cell_types2: NDArray = np.unique(self.data1.cell_types)
+        shared_cell_types: NDArray = np.intersect1d(cell_types1, cell_types2)
+        
+        if len(shared_cell_types) == 0:
+            raise ValueError("'data1' and 'data2' have no shared cell types. Please check cell-type naming and assignment procedures.")
+        
+        # Excluding Specified Cell Types
+        if exclude_cell_types is not None:
+            shared_cell_types = shared_cell_types[np.isin(shared_cell_types, exclude_cell_types, invert=True)]
+            if len(shared_cell_types) == 0:
+                raise ValueError("'data1' and 'data2' have no shared cell types after excluding cell types in 'exclude_cell_types'.")
+            
+            temp_id1: NDArray = np.isin(self.data1.cell_types, shared_cell_types)
+            temp_id2: NDArray = np.isin(self.data2.cell_types, shared_cell_types)
+            self.data1 = self.data1[temp_id1]
+            self.data2 = self.data2[temp_id2]
+            self.index = self.index[np.concatenate((temp_id1, temp_id2))]
         
         # We need lineage channels
         if self.data1.lineage_channels is None:
@@ -25,7 +51,7 @@ class PyCySCIData:
             
         if self.data2.lineage_channels is None:
             self.data2.lineage_channels = self.data2.channels
-        
+            
         # Shared Channels    
         self._shared_channels: NDArray
         
