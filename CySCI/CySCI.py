@@ -128,7 +128,8 @@ class PyCySCIData:
                     n_neighbors: int,
                     metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
                     reg_param: float = 1.0,
-                    max_epochs: int = 1000):
+                    max_epochs: int = 1000,
+                    patience: int = 20):
         
         # Tensor Prep
         self.graph = torch.tensor(NNGraph(data1 = self.data1,
@@ -211,7 +212,7 @@ class PyCySCIData:
                 else:
                     PATIENCE_CNT += 1  # otherwise keep counting
 
-                if PATIENCE_CNT >= 100:
+                if PATIENCE_CNT >= patience:
                     break
 
 
@@ -231,6 +232,7 @@ class PyCySCIData:
         
         # Validation Accuracy
         class_predictions = torch.argmax(scores, dim=-1)
+        
         # accuracy = torch.sum(torch.eq(class_predictions, self.test_labels).long()).item() / len(self.test_labels)
         # self.metrics["Test Acc"] = accuracy
         
@@ -279,3 +281,7 @@ class PyCySCIData:
             self.cell_types_id[types] = counter
             counter +=1        
         return np.array([self.cell_types_id[x] for x in self.cell_types])
+    
+    
+    # TODO: Unassigned Protocol
+    
