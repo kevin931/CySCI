@@ -12,6 +12,57 @@ from numpy.typing import NDArray, ArrayLike
 from typing import Literal, Optional, Self
 
 
+class PyCySCIResults(PyCytoData):
+    
+    def __init__(self,
+                 expression_matrix: ArrayLike,
+                 index: ArrayLike,
+                 train: ArrayLike,
+                 valid: ArrayLike,
+                 test: ArrayLike,
+                 predictions: ArrayLike,
+                 channels: ArrayLike | None = None,
+                 cell_types: ArrayLike | None = None,
+                 sample_index: ArrayLike | None = None):
+        
+        super().__init__(expression_matrix=expression_matrix,
+                         channels=channels,
+                         cell_types=cell_types,
+                         sample_index=sample_index)
+        
+        if channels is None:
+            self.channels = np.array(["Embedding" + str(i+1) for i in range(self.n_cell_types)])
+        
+        self.index: NDArray = np.array(index)
+        self.train: NDArray = np.array(train)
+        self.valid: NDArray = np.array(valid)
+        self.test: NDArray = np.array(test)
+        self.predictions: NDArray = np.array(predictions)
+    
+    
+    def save_results(self, path):
+        df: pd.DataFrame = pd.DataFrame({"Index": self.index,
+                                         "Sample_Index": self.sample_index,
+                                         "Cell_Types": self.cell_types,
+                                         "Predictions": self.predictions,
+                                         "Dataset": np.full(self.n_cells, "Train", dtype="object")})
+        
+        # Train Test Valid
+        df.loc[self.test, "Dataset"] = "Test"
+        df.loc[self.valid, "Dataset"]= "Valid"
+        
+        # Original Embedding
+        df[self.channels] = self.expression_matrix
+        
+        # Dimension Reduction
+        if self.reductions is not None:
+            for method in self.reductions.reductions.keys():
+                channels = [method + str(i + 1) for i in range(2)]
+                df[channels] = self.reductions.reductions[method]
+        
+        df.to_csv(path, index = False)
+
+
 class PyCySCIData:
     
     def __init__(self,
@@ -20,6 +71,30 @@ class PyCySCIData:
                  shared_channels: Optional[ArrayLike] = None,
                  exclude_cell_types: Optional[ArrayLike] = None,
                  device: str|torch.device = "cpu"):
+        """A PyCySCIData class for running the CySCI.
+
+        This is the data and estimator class for running the CySCI model. The functionalities include
+        data preprocessing (e.g. finding shared channels), train-test-validation split of datasets,
+        and fitting the CySCI model using the Scikit-Learn interface. The trained model itself is stored
+        within the object itself, and organized results are prepared in a `PyCySCIResults` object 
+        returned with the `fit_transform()` and `transform()` methods.
+
+        :param data1: The first source of data as a `PyCytoData` object.
+        :type data1: PyCytoData
+        :param data2: The first source of data as a `PyCytoData` object. Both sources must share some common channel names.
+        :type data2: PyCytoData
+        :param shared_channels: Shared channel names, which can be manually specified here, defaults to None. If none
+            is provided, the shared channels are automatically detected.
+        :type shared_channels: Optional[ArrayLike], optional
+        :param exclude_cell_types: Whether to exclude certain cell types (e.g. unassigned or unknown cells), defaults to None
+        :type exclude_cell_types: Optional[ArrayLike], optional
+        :param device: The device used or torch computation, defaults to "cpu". For a NVIDIA GPU machine, choose "cuda" if available.
+        :type device: str | torch.device, optional
+        :raises ValueError: 'data1' and 'data2' have no shared cell types.
+        :raises ValueError: 'data1' and 'data2' have no shared cell types after excluding specified cell types.
+        :raises ValueError: Some of the specified shared channels do not exist in either of the samples.
+        :raises ValueError: Unable to find shared channels between `data1` and `data2`.
+        """
         
         self.data1: PyCytoData = data1
         self.data2: PyCytoData = data2
@@ -108,7 +183,29 @@ class PyCySCIData:
                                                     "Valid Acc": None}
         
         
-    def train_test_val_split(self, train_pct: float, valid_pct: float, test_pct: float, stratified: bool = True):
+    def train_test_val_split(self,
+                             train_pct: float = 0.7,
+                             valid_pct: float = 0.15,
+                             test_pct: float = 0.15,
+                             stratified: bool = True) -> Self:
+        """Split the data into training, validation, and testing subsets.
+
+        This function automatically splits the dataset (both `data1` and `data2` together) into a training, validation,
+        and testing sets according to the percentage given. By default, this procedure is stratified by the cell
+        types given in `data1.cell_types` and `data2.cell_types`; if `stratified` is set to `False`, random sampling
+        is performed.
+
+        :param train_pct: The percentage of the training set, defaults to 0.7. All three percentages must add up to 1.
+        :type train_pct: float
+        :param valid_pct: The percentage of the testing set, defaults to 0.15. All three percentages must add up to 1.
+        :type valid_pct: float
+        :param test_pct: The percentage of the validation set, defaults to 0.15. All three percentages must add up to 1.
+        :type test_pct: float
+        :param stratified: Whether to perform stratified sampling by cell types, defaults to True
+        :type stratified: bool, optional
+        :return: The `PyCySCIData` instance itself.
+        :rtype: Self
+        """
         
         assert np.isclose(train_pct + valid_pct + test_pct, 1)
         
@@ -156,7 +253,7 @@ class PyCySCIData:
             metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
             reg_param: float = 1.0,
             max_epochs: int = 1000,
-            patience: int = 20):
+            patience: int = 20) -> Self:
         
         # Tensor Prep
         self.graph = torch.tensor(NNGraph(data1 = self.data1,
@@ -251,7 +348,7 @@ class PyCySCIData:
             metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
             reg_param: float = 1.0,
             max_epochs: int = 1000,
-            patience: int = 20):
+            patience: int = 20) -> PyCySCIResults:
         
         self.fit(n_neighbors=n_neighbors,
                  metric = metric,
@@ -262,7 +359,7 @@ class PyCySCIData:
         return self.transform()
         
     
-    def transform(self):
+    def transform(self) -> PyCySCIResults:
         data1: torch.Tensor = torch.tensor(self.data1.expression_matrix, device=self.device, dtype=torch.float32)
         data2: torch.Tensor = torch.tensor(self.data2.expression_matrix, device=self.device, dtype=torch.float32)
         
@@ -321,57 +418,3 @@ class PyCySCIData:
             self.cell_types_id[types] = counter
             counter +=1        
         return np.array([self.cell_types_id[x] for x in self.cell_types])
-    
-    
-    # TODO: Unassigned Protocol
-    
-
-class PyCySCIResults(PyCytoData):
-    
-    def __init__(self,
-                 expression_matrix: ArrayLike,
-                 index: ArrayLike,
-                 train: ArrayLike,
-                 valid: ArrayLike,
-                 test: ArrayLike,
-                 predictions: ArrayLike,
-                 channels: ArrayLike | None = None,
-                 cell_types: ArrayLike | None = None,
-                 sample_index: ArrayLike | None = None):
-        
-        super().__init__(expression_matrix=expression_matrix,
-                         channels=channels,
-                         cell_types=cell_types,
-                         sample_index=sample_index)
-        
-        if channels is None:
-            self.channels = np.array(["Embedding" + str(i+1) for i in range(self.n_cell_types)])
-        
-        self.index: NDArray = np.array(index)
-        self.train: NDArray = np.array(train)
-        self.valid: NDArray = np.array(valid)
-        self.test: NDArray = np.array(test)
-        self.predictions: NDArray = np.array(predictions)
-    
-    
-    def save_results(self, path):
-        df: pd.DataFrame = pd.DataFrame({"Index": self.index,
-                                         "Sample_Index": self.sample_index,
-                                         "Cell_Types": self.cell_types,
-                                         "Predictions": self.predictions,
-                                         "Dataset": np.full(self.n_cells, "Train", dtype="object")})
-        
-        # Train Test Valid
-        df.loc[self.test, "Dataset"] = "Test"
-        df.loc[self.valid, "Dataset"]= "Valid"
-        
-        # Original Embedding
-        df[self.channels] = self.expression_matrix
-        
-        # Dimension Reduction
-        if self.reductions is not None:
-            for method in self.reductions.reductions.keys():
-                channels = [method + str(i + 1) for i in range(2)]
-                df[channels] = self.reductions.reductions[method]
-        
-        df.to_csv(path, index = False)
