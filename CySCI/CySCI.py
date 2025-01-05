@@ -2,6 +2,7 @@ import torch
 import torch.nn as nn
 from torch.optim.adam import Adam
 import numpy as np
+import pandas as pd
 
 from CySCI.GAT import MultiSourcesGAT
 from CySCI.graph import NNGraph
@@ -150,12 +151,12 @@ class PyCySCIData:
         return self        
         
         
-    def train_CySCI(self,
-                    n_neighbors: int,
-                    metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
-                    reg_param: float = 1.0,
-                    max_epochs: int = 1000,
-                    patience: int = 20):
+    def fit(self,
+            n_neighbors: int,
+            metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
+            reg_param: float = 1.0,
+            max_epochs: int = 1000,
+            patience: int = 20):
         
         # Tensor Prep
         self.graph = torch.tensor(NNGraph(data1 = self.data1,
@@ -241,31 +242,44 @@ class PyCySCIData:
                 if PATIENCE_CNT >= patience:
                     break
 
-
-        # torch.save({'state_dict': mgat.state_dict()},
-        #            "out/oetjen/mgat_oetjen.pth")
-
         self.embeddings = self.mgat(data1, data2, self.graph)[0]
         return self
     
     
-    def test_CySCI(self, verbose: bool = True):
-        data1 = torch.tensor(self.data1.expression_matrix, device=self.device, dtype=torch.float32)
-        data2 = torch.tensor(self.data2.expression_matrix, device=self.device, dtype=torch.float32)
+    def fit_transform(self,
+            n_neighbors: int,
+            metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
+            reg_param: float = 1.0,
+            max_epochs: int = 1000,
+            patience: int = 20):
         
-        scores_all = self.mgat(data1, data2, self.graph)[0]
-        scores = scores_all.index_select(0, self.test_labels)
+        self.fit(n_neighbors=n_neighbors,
+                 metric = metric,
+                 reg_param = reg_param,
+                 max_epochs = max_epochs,
+                 patience = patience)
         
-        # Validation Accuracy
-        class_predictions = torch.argmax(scores, dim=-1)
+        return self.transform()
         
-        # accuracy = torch.sum(torch.eq(class_predictions, self.test_labels).long()).item() / len(self.test_labels)
-        # self.metrics["Test Acc"] = accuracy
-        
-        # if verbose:
-        #     print(f'GAT test set acc={accuracy}')
     
-        return class_predictions
+    def transform(self):
+        data1: torch.Tensor = torch.tensor(self.data1.expression_matrix, device=self.device, dtype=torch.float32)
+        data2: torch.Tensor = torch.tensor(self.data2.expression_matrix, device=self.device, dtype=torch.float32)
+        
+        scores_all: torch.Tensor = torch.argmax(self.mgat(data1, data2, self.graph)[0], dim=-1)
+        predictions: list[str] = [self.cell_types_id_reverse[int(x)] for x in scores_all]
+                
+        results = PyCySCIResults(self.embeddings.detach().numpy(),
+                                 index = self.index,
+                                 train = self.train.detach().numpy(),
+                                 test = self.test.detach().numpy(),
+                                 valid = self.valid.detach().numpy(),
+                                 predictions = predictions,
+                                 cell_types = np.concatenate((self.data1.cell_types, self.data2.cell_types)),
+                                 sample_index = np.concatenate((self.data1.sample_index, self.data2.sample_index))
+                                 )
+    
+        return results
         
 
     @property 
@@ -311,3 +325,53 @@ class PyCySCIData:
     
     # TODO: Unassigned Protocol
     
+
+class PyCySCIResults(PyCytoData):
+    
+    def __init__(self,
+                 expression_matrix: ArrayLike,
+                 index: ArrayLike,
+                 train: ArrayLike,
+                 valid: ArrayLike,
+                 test: ArrayLike,
+                 predictions: ArrayLike,
+                 channels: ArrayLike | None = None,
+                 cell_types: ArrayLike | None = None,
+                 sample_index: ArrayLike | None = None):
+        
+        super().__init__(expression_matrix=expression_matrix,
+                         channels=channels,
+                         cell_types=cell_types,
+                         sample_index=sample_index)
+        
+        if channels is None:
+            self.channels = np.array(["Embedding" + str(i+1) for i in range(self.n_cell_types)])
+        
+        self.index: NDArray = np.array(index)
+        self.train: NDArray = np.array(train)
+        self.valid: NDArray = np.array(valid)
+        self.test: NDArray = np.array(test)
+        self.predictions: NDArray = np.array(predictions)
+    
+    
+    def save_results(self, path):
+        df: pd.DataFrame = pd.DataFrame({"Index": self.index,
+                                         "Sample_Index": self.sample_index,
+                                         "Cell_Types": self.cell_types,
+                                         "Predictions": self.predictions,
+                                         "Dataset": np.full(self.n_cells, "Train", dtype="object")})
+        
+        # Train Test Valid
+        df.loc[self.test, "Dataset"] = "Test"
+        df.loc[self.valid, "Dataset"]= "Valid"
+        
+        # Original Embedding
+        df[self.channels] = self.expression_matrix
+        
+        # Dimension Reduction
+        if self.reductions is not None:
+            for method in self.reductions.reductions.keys():
+                channels = [method + str(i + 1) for i in range(2)]
+                df[channels] = self.reductions.reductions[method]
+        
+        df.to_csv(path, index = False)
