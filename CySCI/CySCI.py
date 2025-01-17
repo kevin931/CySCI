@@ -149,6 +149,7 @@ class PyCySCIData:
         # Subjects
         self.subjects = np.unique(self.data1.sample_index)
         # TODO: Error for when subjects don't agree
+        # TODO: Fix how subjects are handled
         
         # Cell Types
         self.cell_types: NDArray = np.concatenate([self.data1.cell_types, self.data2.cell_types])
@@ -187,7 +188,10 @@ class PyCySCIData:
                              train_pct: float = 0.7,
                              valid_pct: float = 0.15,
                              test_pct: float = 0.15,
-                             stratified: bool = True) -> Self:
+                             stratified: bool = True,
+                             unassigned_index: Optional[ArrayLike] = None,
+                             unassigned_types: Optional[ArrayLike] = None,
+                             unassigned_as_test: bool = True) -> Self:
         """Split the data into training, validation, and testing subsets.
 
         This function automatically splits the dataset (both `data1` and `data2` together) into a training, validation,
@@ -203,6 +207,17 @@ class PyCySCIData:
         :type test_pct: float
         :param stratified: Whether to perform stratified sampling by cell types, defaults to True
         :type stratified: bool, optional
+        :param unassigned_index: The indicies for unassigned cells in the dataset, which will be used for inference.
+        They are not included in the train-test-validation split. This enables to the training of cells on a small set of
+        assigned cell and later predict the cell types of unassigned cells using CySCI. Only one of 'unassigned_index' or
+        'unassigned_types' can be specified.
+        :type unassigned_index: ArrayLike, optional
+        :param unassigned_types: The cell-type names of the unassigned cells in the dataset. See details for this method
+        ahove in the 'unassigned_index' section.
+        :type unassigned_types: ArrayLike, optional
+        :param unassigned_as_test: The cell-type names of the unassigned cells in the dataset. See details for this method
+        ahove in the 'unassigned_index' section.
+        :type unassigned_as_test: ArrayLike, optional
         :return: The `PyCySCIData` instance itself.
         :rtype: Self
         """
@@ -210,18 +225,35 @@ class PyCySCIData:
         assert np.isclose(train_pct + valid_pct + test_pct, 1)
         
         indices = np.arange(self.n_cells)
+        
+        # Unassigned Cells for prediction
+        if unassigned_index is not None and unassigned_types is not None:
+            raise ValueError("Only one of 'unassigned_index' and 'unassigned_types' may be specified at this time.")
+        
+        if unassigned_types is not None:
+            unassigned_index = np.where(np.isin(self.cell_types, np.array(unassigned_types)))[0]
+        
+        if unassigned_index is not None:
+            indices = np.setdiff1d(indices, np.array(unassigned_index))
+            if unassigned_as_test:
+                self.test = torch.tensor(unassigned_index, device=self.device, dtype = torch.long)
+                train_pct = train_pct/(train_pct + valid_pct)
+                valid_pct = valid_pct/(train_pct + valid_pct)
+                test_pct = 0.0
+                assert np.isclose(train_pct + valid_pct + test_pct, 1)
+            
         np.random.shuffle(indices)
         
         if stratified:
             cell_types = self.cell_types_int[indices]
-            _, counts = np.unique(self.cell_types_int, return_counts=True)
+            _, counts = np.unique(self.cell_types_int[indices], return_counts=True)
             
             train_counts: NDArray = np.round(counts*train_pct).astype(int)
             test_counts: NDArray = np.round(counts*test_pct).astype(int)
             current_counts: NDArray = np.zeros((self.n_cell_types), dtype=np.int_)
-            status: NDArray = np.empty((self.n_cells), dtype=np.int_)
+            status: NDArray = np.empty((len(indices)), dtype=np.int_)
             
-            for i in range(self.n_cells):
+            for i in range(len(indices)):
                 ct: int = int(cell_types[i])
                 current_counts[ct] += 1
                 
@@ -413,8 +445,6 @@ class PyCySCIData:
         unique_types = np.unique(self.cell_types)
         counter: int = 0
         for types in unique_types:
-            if types == "unassigned":
-                self.cell_types_id[types] = len(unique_types)
             self.cell_types_id[types] = counter
             counter +=1        
         return np.array([self.cell_types_id[x] for x in self.cell_types])
