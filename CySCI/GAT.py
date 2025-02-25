@@ -360,11 +360,49 @@ class MLPEncoder(nn.Module):
         for layer in self.layers:
             x = layer(x)
         return x
+    
+    
+class Autoencoder(nn.Module):
+    def __init__(self, input_dim: int, original_dim: int, latent_dim: int = 2):
+        """Simple autoencoder implementation
+        
+        This class implements a straightforward autoencoder with fully-connected
+        layers. It takes the output of the GAT and encodes it in a latent embedding,
+        which is used as dimension reduction as part of CySCI. The decoder reproduces
+        the original input embeddings of the sources from the `MLPEncoder` class.
+        """
+        super().__init__()
+        
+        self.encoder = nn.Sequential(
+            torch.nn.ReLU(),
+            torch.nn.Linear(input_dim, 4),
+            torch.nn.ReLU(),
+            torch.nn.Linear(4, latent_dim)
+        )
+        
+        self.decoder = nn.Sequential(
+            torch.nn.Linear(latent_dim, 4),
+            torch.nn.ReLU(),
+            torch.nn.Linear(4, 4),
+            torch.nn.ReLU(),
+            torch.nn.Linear(4, input_dim),
+            torch.nn.Sigmoid()
+        )
+
+
+    def forward(self, x):
+        encoded = self.encoder(x)
+        decoded = self.decoder(encoded)
+        return (encoded, decoded)
 
 
 class MultiSourcesGAT(nn.Module):
     def __init__(self, layer_sizes_list, num_of_layers, num_heads_per_layer, num_features_per_layer,
-                 add_skip_connection=True, dropout=0.6):
+                 ae_input_dim: int|None = None,
+                 run_ae: bool = True,
+                 ae_latent_dim: int = 2,
+                 add_skip_connection: bool = True,
+                 dropout: float = 0.6):
         super().__init__()
 
         embed_dims = {layer_sizes[-1] for layer_sizes in layer_sizes_list}
@@ -381,6 +419,11 @@ class MultiSourcesGAT(nn.Module):
                        num_features_per_layer,
                        add_skip_connection=add_skip_connection,
                        dropout=dropout)
+        
+        self.run_ae: bool = run_ae
+        if run_ae:
+            assert ae_input_dim is not None
+            self.ae = Autoencoder(input_dim=ae_input_dim, original_dim=layer_sizes_list[0][2], latent_dim=ae_latent_dim)
 
     def forward(self, data1, data2, graph):
         # source_indices[t] is the start of the source t
@@ -394,4 +437,10 @@ class MultiSourcesGAT(nn.Module):
         #     embed_list.append(embed_t)
         embed_node_features = torch.row_stack([self.source_encoders[0](data1),
                                                self.source_encoders[1](data2)])
-        return self.gat((embed_node_features, graph))
+        gat_out = self.gat((embed_node_features, graph))
+        
+        if self.run_ae:
+            encoded, decoded = self.ae(gat_out[0])
+            return gat_out[0], encoded, decoded
+        
+        return gat_out
