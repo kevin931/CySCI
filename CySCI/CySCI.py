@@ -22,6 +22,7 @@ class PyCySCIResults(PyCytoData):
                  test: ArrayLike,
                  inference: ArrayLike,
                  predictions: ArrayLike,
+                 embedding: ArrayLike,
                  channels: ArrayLike | None = None,
                  cell_types: ArrayLike | None = None,
                  sample_index: ArrayLike | None = None):
@@ -40,6 +41,7 @@ class PyCySCIResults(PyCytoData):
         self.test: NDArray = np.array(test)
         self.inference: NDArray = np.array(inference)
         self.predictions: NDArray = np.array(predictions)
+        self.embedding: NDArray = np.array(embedding)
     
     
     def save_results(self, path):
@@ -174,7 +176,8 @@ class PyCySCIData:
         self.device: str|torch.device = device
         self.graph: torch.Tensor
         self.mgat: MultiSourcesGAT
-        self.loss_fn = nn.CrossEntropyLoss(reduction='mean')
+        self.loss_fn_classification: Callable = nn.CrossEntropyLoss(reduction='mean')
+        self.loss_fn_reconstruction: Callable = nn.MSELoss()
         self.embeddings: torch.Tensor
         
         # Train Test Split
@@ -392,7 +395,9 @@ class PyCySCIData:
     def fit(self,
             n_neighbors: int,
             metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
-            reg_param: float = 1.0,
+            dr: bool = True,
+            reg_ca: float = 1.0,
+            reg_dr: float = 1.0,
             max_epochs: int = 1000,
             patience: int = 20) -> Self:
         
@@ -414,6 +419,8 @@ class PyCySCIData:
             num_of_layers=2,
             num_heads_per_layer=[8, 1],
             num_features_per_layer=[16, 8, self.n_cell_types],
+            run_ae=dr,
+            ae_input_dim=self.n_cell_types,
             add_skip_connection=True,
             dropout=0.6,
         ).to(self.device)
@@ -426,21 +433,9 @@ class PyCySCIData:
         # Start the training procedure
         for epoch in range(max_epochs):
             # Training loop
-            scores_all = self.mgat(data1, data2, self.graph)[0]
-            scores = scores_all.index_select(0, self.train)
-            
-            loss = self.loss_fn(scores, self.train_labels)
-            if reg_param > 0:
-                    # Regularization: Cell proportions within each subject
-                    probs = nn.functional.softmax(scores_all, dim=1)
-                    reg_loss = 0.0
-                    for subject in self.subjects:
-                        data1_proportion_vector = torch.mean(probs[np.where(self.data1.sample_index == subject)[0]], 0)
-                        data2_proportion_vector = torch.mean(probs[np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells], 0)
-                        reg_loss += torch.square(torch.dist(data1_proportion_vector, data2_proportion_vector, p=2))
-                    reg_loss /= len(self.subjects)
-                
-                    loss += reg_param * reg_loss
+            outputs = self.mgat(data1, data2, self.graph)
+            scores = outputs[0].index_select(0, self.train)
+            loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.train_labels)
             
             # Backward
             optimizer.zero_grad()
@@ -456,11 +451,10 @@ class PyCySCIData:
             # Validation loop
             with torch.no_grad():
                 
-                scores_all = self.mgat(data1, data2, self.graph)[0]
-                scores = scores_all.index_select(0, self.valid)
-                
-                loss = self.loss_fn(scores, self.val_labels)
-                
+                outputs = self.mgat(data1, data2, self.graph)
+                scores = outputs[0].index_select(0, self.valid)
+                loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.val_labels)
+
                 # Validation Accuracy
                 class_predictions = torch.argmax(scores, dim=-1)
                 accuracy = torch.sum(torch.eq(class_predictions, self.val_labels).long()).item() / len(self.val_labels)
@@ -485,15 +479,17 @@ class PyCySCIData:
     
     
     def fit_transform(self,
-            n_neighbors: int,
-            metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
-            reg_param: float = 1.0,
-            max_epochs: int = 1000,
-            patience: int = 20) -> PyCySCIResults:
+                      n_neighbors: int,
+                      metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
+                      reg_ca: float = 1.0,
+                      reg_dr: float = 1.0,
+                      max_epochs: int = 1000,
+                      patience: int = 20) -> PyCySCIResults:
         
         self.fit(n_neighbors=n_neighbors,
                  metric = metric,
-                 reg_param = reg_param,
+                 reg_ca = reg_ca,
+                 reg_dr = reg_dr,
                  max_epochs = max_epochs,
                  patience = patience)
         
@@ -504,7 +500,9 @@ class PyCySCIData:
         data1: torch.Tensor = torch.tensor(self.data1.expression_matrix, device=self.device, dtype=torch.float32)
         data2: torch.Tensor = torch.tensor(self.data2.expression_matrix, device=self.device, dtype=torch.float32)
         
-        scores_all: torch.Tensor = torch.argmax(self.mgat(data1, data2, self.graph)[0], dim=-1)
+        output: tuple[torch.Tensor, torch.Tensor, torch.Tensor] = self.mgat(data1, data2, self.graph)
+        # embedding: torch.Tensor = results[2]
+        scores_all: torch.Tensor = torch.argmax(output[0], dim=-1)
         predictions: list[str] = [self.cell_types_id_reverse[int(x)] for x in scores_all]
                 
         results = PyCySCIResults(self.embeddings.detach().numpy(),
@@ -512,7 +510,7 @@ class PyCySCIData:
                                  train = self.train.detach().numpy(),
                                  test = self.test.detach().numpy(),
                                  valid = self.valid.detach().numpy(),
-                                 inference = self.inferencce.detach().numpy(),
+                                 inference = self.inference.detach().numpy(),
                                  predictions = predictions,
                                  embedding = output[1].detach().numpy(),
                                  cell_types = np.concatenate((self.data1.cell_types, self.data2.cell_types)),
