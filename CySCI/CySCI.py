@@ -9,7 +9,7 @@ from CySCI.graph import NNGraph
 from PyCytoData import PyCytoData
 
 from numpy.typing import NDArray, ArrayLike
-from typing import Literal, Optional, Self
+from typing import Literal, Optional, Self, Callable
 
 
 class PyCySCIResults(PyCytoData):
@@ -20,6 +20,7 @@ class PyCySCIResults(PyCytoData):
                  train: ArrayLike,
                  valid: ArrayLike,
                  test: ArrayLike,
+                 inference: ArrayLike,
                  predictions: ArrayLike,
                  channels: ArrayLike | None = None,
                  cell_types: ArrayLike | None = None,
@@ -37,6 +38,7 @@ class PyCySCIResults(PyCytoData):
         self.train: NDArray = np.array(train)
         self.valid: NDArray = np.array(valid)
         self.test: NDArray = np.array(test)
+        self.inference: NDArray = np.array(inference)
         self.predictions: NDArray = np.array(predictions)
     
     
@@ -50,6 +52,8 @@ class PyCySCIResults(PyCytoData):
         # Train Test Valid
         df.loc[self.test, "Dataset"] = "Test"
         df.loc[self.valid, "Dataset"]= "Valid"
+        if len(self.inference) > 0:
+            df.loc[self.valid, "Dataset"]= "Inference"
         
         # Original Embedding
         df[self.channels] = self.expression_matrix
@@ -173,10 +177,20 @@ class PyCySCIData:
         self.train: torch.Tensor
         self.test: torch.Tensor
         self.valid: torch.Tensor
+        self.inferencce: torch. Tensor
         
         self.train_labels: torch.Tensor
         self.val_labels: torch.Tensor
         self.test_labels: torch.Tensor
+        
+        self._data1_train: torch.Tensor|None = None
+        self._data1_test: torch.Tensor|None = None
+        self._data1_valid: torch.Tensor|None = None
+        self._data1_inference: torch.Tensor|None = None
+        self._data2_train: torch.Tensor|None = None
+        self._data2_test: torch.Tensor|None = None
+        self._data2_valid: torch.Tensor|None = None
+        self._data2_inference: torch.Tensor|None = None
         
         # Metrics
         self.metrics: dict[str, Optional[float]] = {"Train Acc": None,
@@ -184,11 +198,157 @@ class PyCySCIData:
                                                     "Valid Acc": None}
         
         
+    def train_test_val_split_by_source(self,
+                                       source: Literal["data1", "data2"] = "data1",
+                                       train_pct: float = 0.7,
+                                       valid_pct: float = 0.15,
+                                       test_pct: float = 0.15,
+                                       stratify_by_types: bool = True,
+                                       unassigned_index: Optional[ArrayLike] = None,
+                                       unassigned_types: Optional[ArrayLike] = None,
+                                       unassigned_as_test: bool = True):
+        
+        
+        
+        assert np.isclose(train_pct + valid_pct + test_pct, 1)
+        
+        if source not in ["data1", "data2"]:
+            raise ValueError("The 'source' must be either 'data1' or 'data2'.")
+        
+        indices: NDArray
+        if source == "data1":
+            indices = np.arange(self.data1.n_cells)
+        else: 
+            indices = np.arange(self.data2.n_cells) + self.data1.n_cells
+            
+        cell_types = self.cell_types[indices]
+        cell_types_int = self.cell_types_int[indices]
+                
+        if source == "data1":
+            self._data1_train, self._data1_test, self._data1_valid, self._data1_inference = self._train_test_val_split(types = cell_types,
+                                                                                                                       cell_types_int = cell_types_int,
+                                                                                                                       train_pct = train_pct,
+                                                                                                                       test_pct = test_pct,
+                                                                                                                       stratify_by_types = stratify_by_types,
+                                                                                                                       unassigned_index = unassigned_index,
+                                                                                                                       unassigned_types = unassigned_types,
+                                                                                                                       unassigned_as_test = unassigned_as_test)
+            
+            if self._data2_train is not None:
+                self.train = torch.cat((self._data1_train, self._data2_train))
+                self.train_labels = self.cell_types_int.index_select(0, self.train)
+        
+            if self._data2_test is not None:
+                self.test = torch.cat((self._data1_test, self._data2_test))
+                self.test_labels = self.cell_types_int.index_select(0, self.test)
+                
+            if self._data2_valid is not None:
+                self.valid = torch.cat((self._data1_valid, self._data2_valid))
+                self.val_labels = self.cell_types_int.index_select(0, self.valid)
+                
+            if self._data2_inference is not None:
+                self.inference = torch.cat((self._data1_inference, self._data2_inference))
+                
+        else:
+            self._data2_train, self._data2_test, self._data2_valid, self._data2_inference = self._train_test_val_split(types = cell_types,
+                                                                                                                       cell_types_int = cell_types_int,
+                                                                                                                       train_pct = train_pct,
+                                                                                                                       test_pct = test_pct,
+                                                                                                                       stratify_by_types = stratify_by_types,
+                                                                                                                       unassigned_index = unassigned_index,
+                                                                                                                       unassigned_types = unassigned_types,
+                                                                                                                       unassigned_as_test = unassigned_as_test)
+            
+            self._data2_train = self._data2_train + self.data1.n_cells
+            self._data2_test = self._data2_test + self.data1.n_cells
+            self._data2_valid = self._data2_valid + self.data1.n_cells
+            self._data2_inference = self._data2_inference + self.data1.n_cells
+            
+            if self._data1_train is not None:
+                self.train = torch.cat((self._data1_train, self._data2_train))
+                self.train_labels = self.cell_types_int.index_select(0, self.train)
+                
+            if self._data1_test is not None:
+                self.test = torch.cat((self._data1_test, self._data2_test))
+                self.test_labels = self.cell_types_int.index_select(0, self.test)
+                
+            if self._data1_valid is not None:
+                self.valid = torch.cat((self._data1_valid, self._data2_valid))
+                self.val_labels = self.cell_types_int.index_select(0, self.valid)
+                
+            if self._data1_inference is not None:
+                self.inference = torch.cat((self._data1_inference, self._data2_inference))
+
+        return self   
+    
+    
+    def _train_test_val_split(self,
+                              types: NDArray,
+                              cell_types_int: torch.Tensor,
+                              train_pct: float = 0.7,
+                              test_pct: float = 0.15,
+                              stratify_by_types: bool = True,
+                              unassigned_index: Optional[ArrayLike] = None,
+                              unassigned_types: Optional[ArrayLike] = None,
+                              unassigned_as_test: bool = True):
+        
+        
+        indices: NDArray = np.arange(types.shape[0])
+        n_cell_types: int = self.n_cell_types
+        inference: torch.Tensor = torch.tensor([])
+        
+        # Unassigned Cells for prediction
+        if unassigned_index is not None and unassigned_types is not None:
+            raise ValueError("Only one of 'unassigned_index' and 'unassigned_types' may be specified at this time.")
+        
+        if unassigned_types is not None:
+            unassigned_index = np.where(np.isin(types, np.array(unassigned_types)))[0]
+        
+        if unassigned_index is not None:
+            indices = np.setdiff1d(indices, np.array(unassigned_index))
+            n_cell_types -= len(np.unique(types[indices]))
+            if unassigned_as_test:
+                inference = torch.tensor(unassigned_index, device=self.device, dtype = torch.long)
+
+        np.random.shuffle(indices)
+        
+        if stratify_by_types:
+            cell_types = cell_types_int[indices]
+            _, counts = np.unique(cell_types_int[indices], return_counts=True)
+            
+            train_counts: NDArray = np.round(counts*train_pct).astype(int)
+            test_counts: NDArray = np.round(counts*test_pct).astype(int)
+            current_counts: NDArray = np.zeros((n_cell_types), dtype=np.int_)
+            status: NDArray = np.empty((len(indices)), dtype=np.int_)
+            
+            for i in range(len(indices)):
+                ct: int = int(cell_types[i])
+                current_counts[ct] += 1
+                
+                if (current_counts[ct] <= train_counts[ct]):
+                    status[i] = 0
+                elif (current_counts[ct] <= train_counts[ct] + test_counts[ct]):
+                    status[i] = 1
+                else:
+                    status[i] = 2
+                    
+            train = torch.tensor(indices[status == 0], device=self.device, dtype=torch.long)
+            valid = torch.tensor(indices[status == 2], device=self.device, dtype=torch.long)
+            test = torch.tensor(indices[status == 1], device=self.device, dtype=torch.long)
+            
+        else:
+            train = torch.tensor(indices[:int(train_pct*len(indices))], device=self.device, dtype=torch.long)
+            valid = torch.tensor(indices[int((train_pct + test_pct)*len(indices)):], device=self.device, dtype=torch.long)
+            test = torch.tensor(indices[int(train_pct*len(indices)):int((train_pct + test_pct)*len(indices))], device=self.device, dtype=torch.long)
+        
+        return train, test, valid, inference
+        
+        
     def train_test_val_split(self,
                              train_pct: float = 0.7,
                              valid_pct: float = 0.15,
                              test_pct: float = 0.15,
-                             stratified: bool = True,
+                             stratify_by_types: bool = True,
                              unassigned_index: Optional[ArrayLike] = None,
                              unassigned_types: Optional[ArrayLike] = None,
                              unassigned_as_test: bool = True) -> Self:
@@ -224,60 +384,39 @@ class PyCySCIData:
         
         assert np.isclose(train_pct + valid_pct + test_pct, 1)
         
-        indices = np.arange(self.n_cells)
-        
-        # Unassigned Cells for prediction
-        if unassigned_index is not None and unassigned_types is not None:
-            raise ValueError("Only one of 'unassigned_index' and 'unassigned_types' may be specified at this time.")
-        
-        if unassigned_types is not None:
-            unassigned_index = np.where(np.isin(self.cell_types, np.array(unassigned_types)))[0]
-        
-        if unassigned_index is not None:
-            indices = np.setdiff1d(indices, np.array(unassigned_index))
-            if unassigned_as_test:
-                self.test = torch.tensor(unassigned_index, device=self.device, dtype = torch.long)
-                train_pct = train_pct/(train_pct + valid_pct)
-                valid_pct = valid_pct/(train_pct + valid_pct)
-                test_pct = 0.0
-                assert np.isclose(train_pct + valid_pct + test_pct, 1)
-            
-        np.random.shuffle(indices)
-        
-        if stratified:
-            cell_types = self.cell_types_int[indices]
-            _, counts = np.unique(self.cell_types_int[indices], return_counts=True)
-            
-            train_counts: NDArray = np.round(counts*train_pct).astype(int)
-            test_counts: NDArray = np.round(counts*test_pct).astype(int)
-            current_counts: NDArray = np.zeros((self.n_cell_types), dtype=np.int_)
-            status: NDArray = np.empty((len(indices)), dtype=np.int_)
-            
-            for i in range(len(indices)):
-                ct: int = int(cell_types[i])
-                current_counts[ct] += 1
-                
-                if (current_counts[ct] <= train_counts[ct]):
-                    status[i] = 0
-                elif (current_counts[ct] <= train_counts[ct] + test_counts[ct]):
-                    status[i] = 1
-                else:
-                    status[i] = 2
-                    
-            self.train = torch.tensor(indices[status == 0], device=self.device, dtype=torch.long)
-            self.test = torch.tensor(indices[status == 1], device=self.device, dtype=torch.long)
-            self.valid = torch.tensor(indices[status == 2], device=self.device, dtype=torch.long)
-                
-        else:
-            self.train = torch.tensor(indices[:int(train_pct*len(indices))], device=self.device, dtype=torch.long)
-            self.valid = torch.tensor(indices[int((train_pct + test_pct)*len(indices)):], device=self.device, dtype=torch.long)
-            self.test = torch.tensor(indices[int(train_pct*len(indices)):int((train_pct + test_pct)*len(indices))], device=self.device, dtype=torch.long)
+        self.train, self.test, self.valid, self.inference = self._train_test_val_split(types = self.cell_types,
+                                                                                       cell_types_int = self.cell_types_int,
+                                                                                       train_pct = train_pct,
+                                                                                       test_pct = test_pct,
+                                                                                       stratify_by_types = stratify_by_types,
+                                                                                       unassigned_index = unassigned_index,
+                                                                                       unassigned_types = unassigned_types,
+                                                                                       unassigned_as_test = unassigned_as_test)
             
         self.train_labels = self.cell_types_int.index_select(0, self.train)
         self.val_labels = self.cell_types_int.index_select(0, self.valid)
         self.test_labels = self.cell_types_int.index_select(0, self.test)
         
-        return self        
+        return self   
+    
+    
+    def _compute_loss(self, scores, outputs, dr, reg_dr, reg_ca, labels: torch.Tensor):
+        loss = self.loss_fn_classification(scores, labels)
+        if dr and reg_dr > 0:
+            loss += reg_dr*self.loss_fn_reconstruction(outputs[0], outputs[2])
+        if reg_ca > 0:
+            # Regularization: Cell proportions within each subject
+            probs = nn.functional.softmax(outputs[0], dim=1)
+            reg_loss = 0.0
+            for subject in self.subjects:
+                data1_proportion_vector = torch.mean(probs[np.where(self.data1.sample_index == subject)[0]], 0)
+                data2_proportion_vector = torch.mean(probs[np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells], 0)
+                reg_loss += torch.square(torch.dist(data1_proportion_vector, data2_proportion_vector, p=2))
+            reg_loss /= len(self.subjects)
+            
+            loss += reg_ca * reg_loss
+            
+        return loss
         
         
     def fit(self,
@@ -403,7 +542,9 @@ class PyCySCIData:
                                  train = self.train.detach().numpy(),
                                  test = self.test.detach().numpy(),
                                  valid = self.valid.detach().numpy(),
+                                 inference = self.inferencce.detach().numpy(),
                                  predictions = predictions,
+                                 embedding = output[1].detach().numpy(),
                                  cell_types = np.concatenate((self.data1.cell_types, self.data2.cell_types)),
                                  sample_index = np.concatenate((self.data1.sample_index, self.data2.sample_index))
                                  )
