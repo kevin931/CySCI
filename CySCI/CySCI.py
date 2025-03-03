@@ -528,7 +528,6 @@ class PyCySCIData:
                                  inference = self.inference.detach().numpy(),
                                  technology = self.technology,
                                  predictions = predictions,
-                                 embedding = output[1].detach().numpy(),
                                  cell_types = np.concatenate((self.data1.cell_types, self.data2.cell_types)),
                                  sample_index = np.concatenate((self.data1.sample_index, self.data2.sample_index))
                                  )
