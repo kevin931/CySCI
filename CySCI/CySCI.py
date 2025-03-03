@@ -17,6 +17,7 @@ class PyCySCIResults(PyCytoData):
     def __init__(self,
                  expression_matrix: ArrayLike,
                  index: ArrayLike,
+                 technology: ArrayLike,
                  train: ArrayLike,
                  valid: ArrayLike,
                  test: ArrayLike,
@@ -36,6 +37,7 @@ class PyCySCIResults(PyCytoData):
             self.channels = np.array(["Embedding" + str(i+1) for i in range(self.n_cell_types)])
         
         self.index: NDArray = np.array(index)
+        self.technology: NDArray = np.array(technology)
         self.train: NDArray = np.array(train)
         self.valid: NDArray = np.array(valid)
         self.test: NDArray = np.array(test)
@@ -46,6 +48,7 @@ class PyCySCIResults(PyCytoData):
     
     def save_results(self, path):
         df: pd.DataFrame = pd.DataFrame({"Index": self.index,
+                                         "Technology": self.technology,
                                          "Sample_Index": self.sample_index,
                                          "Cell_Types": self.cell_types,
                                          "Predictions": self.predictions,
@@ -74,6 +77,8 @@ class PyCySCIData:
     def __init__(self,
                  data1: PyCytoData,
                  data2: PyCytoData,
+                 data1_name: str|None = None,
+                 data2_name: str|None = None,
                  shared_channels: Optional[ArrayLike] = None,
                  exclude_cell_types: Optional[ArrayLike] = None,
                  unassigned_cell_types: Optional[ArrayLike] = None,
@@ -103,8 +108,18 @@ class PyCySCIData:
         :raises ValueError: Unable to find shared channels between `data1` and `data2`.
         """
         
+        # Metadata and stuff
         self.data1: PyCytoData = data1
         self.data2: PyCytoData = data2
+        
+        if data1_name is None:
+            data1_name = "data1"
+        if data2_name is None:
+            data2_name = "data2"
+            
+        self.technology: NDArray = np.concatenate((np.repeat(data1_name, self.data1.n_cells),
+                                                   np.repeat(data2_name, self.data1.n_cells)))
+        
         self.device: str|torch.device = device
         self.index: NDArray = np.concatenate((np.arange(data1.n_cells), np.arange(data2.n_cells) + data1.n_cells))
         
@@ -511,6 +526,7 @@ class PyCySCIData:
                                  test = self.test.detach().numpy(),
                                  valid = self.valid.detach().numpy(),
                                  inference = self.inference.detach().numpy(),
+                                 technology = self.technology,
                                  predictions = predictions,
                                  embedding = output[1].detach().numpy(),
                                  cell_types = np.concatenate((self.data1.cell_types, self.data2.cell_types)),
