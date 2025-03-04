@@ -216,6 +216,10 @@ class PyCySCIData:
         self._data2_test: torch.Tensor|None = None
         self._data2_valid: torch.Tensor|None = None
         
+        # Loss
+        self.loss_classification: dict[str, list[float]] = {"train": [], "valid": []}
+        self.loss_regularization: dict[str, list[float]] = {"train": [], "valid": []}
+        
         # Metrics
         self.metrics: dict[str, Optional[float]] = {"Train Acc": None,
                                                     "Test Acc": None,
@@ -387,8 +391,9 @@ class PyCySCIData:
         return self   
     
     
-    def _compute_loss(self, scores, outputs, dr, reg_dr, reg_ca, labels: torch.Tensor):
+    def _compute_loss(self, scores, outputs, dr, reg_dr, reg_ca, labels: torch.Tensor, mode: Literal["train", "valid"] = "train"):
         loss = self.loss_fn_classification(scores, labels)
+        self.loss_classification[mode].append(loss.item())
         if dr and reg_dr > 0:
             loss += reg_dr*self.loss_fn_reconstruction(outputs[0], outputs[2])
         if reg_ca > 0:
@@ -400,6 +405,7 @@ class PyCySCIData:
                 data2_proportion_vector = torch.mean(probs[np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells], 0)
                 reg_loss += torch.square(torch.dist(data1_proportion_vector, data2_proportion_vector, p=2))
             reg_loss /= len(self.subjects)
+            self.loss_regularization[mode].append(reg_loss.item()) #type:ignore
             
             loss += reg_ca * reg_loss
             
@@ -449,7 +455,7 @@ class PyCySCIData:
             # Training loop
             outputs = self.mgat(data1, data2, self.graph)
             scores = outputs[0].index_select(0, self.train)
-            loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.train_labels)
+            loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.train_labels, mode = "train")
             
             # Backward
             optimizer.zero_grad()
@@ -460,21 +466,27 @@ class PyCySCIData:
             if epoch % 10 == 0:
                 class_predictions = torch.argmax(scores, dim=-1)
                 accuracy = torch.sum(torch.eq(class_predictions, self.train_labels).long()).item() / len(self.train_labels)
-                print(f'GAT training: epoch={epoch + 1} | train acc={accuracy}')
+                print((f'GAT training: epoch={epoch + 1} | Train acc={accuracy} | '
+                       f'Classification loss={self.loss_classification["train"][epoch]} | '
+                       f'Reg loss={self.loss_regularization["train"][epoch] if reg_ca > 0 else "NA"}'
+                       ))
 
             # Validation loop
             with torch.no_grad():
                 
                 outputs = self.mgat(data1, data2, self.graph)
                 scores = outputs[0].index_select(0, self.valid)
-                loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.val_labels)
+                loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.val_labels, mode = "valid")
 
                 # Validation Accuracy
                 class_predictions = torch.argmax(scores, dim=-1)
                 accuracy = torch.sum(torch.eq(class_predictions, self.val_labels).long()).item() / len(self.val_labels)
                 
                 if epoch % 10 == 0:
-                    print(f'GAT training: epoch={epoch + 1} | val acc={accuracy}')
+                    print((f'GAT training: epoch={epoch + 1} | Val acc={accuracy} | '
+                           f'Classification loss={self.loss_classification["valid"][epoch]} | '
+                           f'Reg loss={self.loss_regularization["valid"][epoch] if reg_ca > 0 else "NA"}'
+                           ))
 
                 # The "patience" logic - should we break out from the training loop? If either validation acc keeps going up
                 # or the val loss keeps going down we won't stop
