@@ -23,7 +23,7 @@ class PyCySCIResults(PyCytoData):
                  test: ArrayLike,
                  inference: ArrayLike,
                  predictions: ArrayLike,
-                 embedding: ArrayLike,
+                 embedding: ArrayLike | None = None,
                  channels: ArrayLike | None = None,
                  cell_types: ArrayLike | None = None,
                  sample_index: ArrayLike | None = None):
@@ -110,16 +110,7 @@ class PyCySCIData:
         
         # Metadata and stuff
         self.data1: PyCytoData = data1
-        self.data2: PyCytoData = data2
-        
-        if data1_name is None:
-            data1_name = "data1"
-        if data2_name is None:
-            data2_name = "data2"
-            
-        self.technology: NDArray = np.concatenate((np.repeat(data1_name, self.data1.n_cells),
-                                                   np.repeat(data2_name, self.data1.n_cells)))
-        
+        self.data2: PyCytoData = data2        
         self.device: str|torch.device = device
         self.index: NDArray = np.concatenate((np.arange(data1.n_cells), np.arange(data2.n_cells) + data1.n_cells))
         
@@ -142,6 +133,14 @@ class PyCySCIData:
             self.data1 = self.data1[temp_id1]
             self.data2 = self.data2[temp_id2]
             self.index = self.index[np.concatenate((temp_id1, temp_id2))]
+            
+        # Technology Index
+        if data1_name is None:
+            data1_name = "data1"
+        if data2_name is None:
+            data2_name = "data2"    
+        self.technology: NDArray = np.concatenate((np.repeat(data1_name, self.data1.n_cells),
+                                                   np.repeat(data2_name, self.data1.n_cells)))
         
         # We need lineage channels
         if self.data1.lineage_channels is None:
