@@ -34,7 +34,7 @@ class PyCySCIResults(PyCytoData):
                          sample_index=sample_index)
         
         if channels is None:
-            self.channels = np.array(["Embedding" + str(i+1) for i in range(self.n_cell_types)])
+            self.channels = np.array(["Embedding" + str(i+1) for i in range(self.expression_matrix.shape[1])])
         
         self.index: NDArray = np.array(index)
         self.technology: NDArray = np.array(technology)
@@ -140,7 +140,7 @@ class PyCySCIData:
         if data2_name is None:
             data2_name = "data2"    
         self.technology: NDArray = np.concatenate((np.repeat(data1_name, self.data1.n_cells),
-                                                   np.repeat(data2_name, self.data1.n_cells)))
+                                                   np.repeat(data2_name, self.data2.n_cells)))
         
         # We need lineage channels
         if self.data1.lineage_channels is None:
