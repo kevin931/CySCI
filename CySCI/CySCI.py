@@ -58,7 +58,7 @@ class PyCySCIResults(PyCytoData):
         df.loc[self.test, "Dataset"] = "Test"
         df.loc[self.valid, "Dataset"]= "Valid"
         if len(self.inference) > 0:
-            df.loc[self.valid, "Dataset"]= "Inference"
+            df.loc[self.inference, "Dataset"]= "Inference"
         
         # Original Embedding
         df[self.channels] = self.expression_matrix
