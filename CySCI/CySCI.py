@@ -6,6 +6,7 @@ import pandas as pd
 
 from CySCI.GAT import MultiSourcesGAT
 from CySCI.graph import NNGraph
+import CySCI.dirichlet
 from PyCytoData import PyCytoData
 
 from numpy.typing import NDArray, ArrayLike
@@ -46,9 +47,37 @@ class PyCySCIResults(PyCytoData):
         self.inference: NDArray = np.array(inference)
         self.predictions: NDArray = np.array(predictions)
         self.embedding: NDArray = np.array(embedding)
+        self.loss: dict[str, dict] = loss
+        self.metrics: dict[str, list[float]] = metrics
+        
+        
+    def estimate_abundance(self, sample: str|None = None, technology: str|None = None):
+        
+        id: NDArray = np.repeat(1, self.n_cells)
+        if sample is not None:
+            id = np.logical_and(id, np.isin(sample, self.sample_index))
+        if technology is not None:
+            id = np.logical_and(id, np.isin(technology, self.technology))
+        # Dirichlet MLE
+        mle = CySCI.dirichlet.mle(self.expression_matrix[id])
+        return mle
     
     
-    def save_results(self, path):
+    def save_results(self, path: str):
+        """Save the results of a CySCI run.
+
+        This function saves the results of a CySCI run, including the train-test indices,
+        predictions with cell type probabilities, low-dimensional embedding (if performed),
+        as well as the loss function values. In the specified directory, it outputs two files:
+        
+        - `results.csv`: This file contains the predictions, embeddings, and other associated characteristics.
+        - `loss.csv`: This file contains the loss function in each iteration.
+
+        :param path: The directory in which all files should be save.
+        :type path: str
+        """
+        
+        ## Save Results
         df: pd.DataFrame = pd.DataFrame({"Index": self.index,
                                          "Technology": self.technology,
                                          "Sample_Index": self.sample_index,
@@ -71,7 +100,20 @@ class PyCySCIResults(PyCytoData):
                 channels = [method + str(i + 1) for i in range(2)]
                 df[channels] = self.reductions.reductions[method]
         
-        df.to_csv(path, index = False)
+        df.to_csv(f"{path}/results.csv" , index = False)
+        
+        ## Save Loss Values
+        df_loss: pd.DataFrame = pd.DataFrame({"Iter": np.arange(len(self.loss["Total"]["train"]))+1,
+                                              "Total_train": self.loss["Total"]["train"],
+                                              "Total_valid": self.loss["Total"]["valid"],
+                                              "Classification_train": self.loss["Classification"]["train"],
+                                              "Classification_valid": self.loss["Classification"]["valid"],
+                                              "Regularization_train": self.loss["Regularization"]["train"],
+                                              "Regularization_valid": self.loss["Regularization"]["valid"],
+                                              "Acc_train": self.metrics["Train Acc"],
+                                              "Acc_valid": self.metrics["Valid Acc"]})
+        
+        df_loss.to_csv(f"{path}/loss.csv" , index = False)
         
         
 class PyCySCIData:
