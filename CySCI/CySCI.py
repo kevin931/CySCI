@@ -23,6 +23,8 @@ class PyCySCIResults(PyCytoData):
                  test: ArrayLike,
                  inference: ArrayLike,
                  predictions: ArrayLike,
+                 loss: dict[str, dict],
+                 metrics: dict[str, list[float]],
                  embedding: ArrayLike | None = None,
                  channels: ArrayLike | None = None,
                  cell_types: ArrayLike | None = None,
@@ -217,13 +219,13 @@ class PyCySCIData:
         self._data2_valid: torch.Tensor|None = None
         
         # Loss
-        self.loss_classification: dict[str, list[float]] = {"train": [], "valid": []}
-        self.loss_regularization: dict[str, list[float]] = {"train": [], "valid": []}
+        self.loss: dict[str, dict] = {"Total": {"train": [], "valid": []}, 
+                                      "Classification": {"train": [], "valid": [], "max": 0.0},
+                                      "Regularization": {"train": [], "valid": [], "max": 0.0}}
         
         # Metrics
-        self.metrics: dict[str, Optional[float]] = {"Train Acc": None,
-                                                    "Test Acc": None,
-                                                    "Valid Acc": None}
+        self.metrics: dict[str, list[float]] = {"Train Acc": [],
+                                                "Valid Acc": []}
         
         
     def train_test_val_split_by_source(self,
@@ -391,33 +393,57 @@ class PyCySCIData:
         return self   
     
     
-    def _compute_loss(self, scores, outputs, dr, reg_dr, reg_ca, labels: torch.Tensor, mode: Literal["train", "valid"] = "train"):
+    def _compute_loss(self, scores, outputs, dr, reg_dr, reg_ca, labels: torch.Tensor,
+                      normalize: bool = True,
+                      mode: Literal["train", "valid"] = "train"):
         loss = self.loss_fn_classification(scores, labels)
-        self.loss_classification[mode].append(loss.item())
+        if normalize:
+            loss /= self._max_loss(loss, mode = mode)
+        self.loss["Classification"][mode].append(loss.item())
         if dr and reg_dr > 0:
             loss += reg_dr*self.loss_fn_reconstruction(outputs[0], outputs[2])
         if reg_ca > 0:
             # Regularization: Cell proportions within each subject
             probs = nn.functional.softmax(outputs[0], dim=1)
-            reg_loss = 0.0
+            reg_loss = torch.tensor(0.0)
             for subject in self.subjects:
                 data1_proportion_vector = torch.mean(probs[np.where(self.data1.sample_index == subject)[0]], 0)
                 data2_proportion_vector = torch.mean(probs[np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells], 0)
                 reg_loss += torch.square(torch.dist(data1_proportion_vector, data2_proportion_vector, p=2))
             reg_loss /= len(self.subjects)
-            self.loss_regularization[mode].append(reg_loss.item()) #type:ignore
+            if normalize:
+                reg_loss /= self._max_loss(reg_loss, mode = mode, classification=False)
+            self.loss["Regularization"][mode].append(reg_loss.item())
             
             loss += reg_ca * reg_loss
             
+        self.loss["Total"][mode].append(loss.item())
+            
         return loss
+    
+    
+    def _max_loss(self,
+                  current_loss: torch.Tensor,
+                  mode: Literal["train", "valid"],
+                  classification: bool = True) -> float:
+        if classification:
+            if current_loss > self.loss["Classification"]["max"] and mode == "train":
+                self.loss["Classification"]["max"] = current_loss.item()
+            return self.loss["Classification"]["max"]
+        
+        else:
+            if current_loss > self.loss["Regularization"]["max"] and mode == "train":
+                self.loss["Regularization"]["max"] = current_loss.item()
+            return self.loss["Regularization"]["max"]
         
         
     def fit(self,
             n_neighbors: int,
             metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
-            dr: bool = True,
+            dr: bool = False,
             reg_ca: float = 1.0,
-            reg_dr: float = 1.0,
+            reg_dr: float = 0.0,
+            normalize: bool = True,
             max_epochs: int = 1000,
             patience: int = 20) -> Self:
         
@@ -455,7 +481,7 @@ class PyCySCIData:
             # Training loop
             outputs = self.mgat(data1, data2, self.graph)
             scores = outputs[0].index_select(0, self.train)
-            loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.train_labels, mode = "train")
+            loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.train_labels, normalize = normalize, mode = "train")
             
             # Backward
             optimizer.zero_grad()
@@ -463,12 +489,13 @@ class PyCySCIData:
             optimizer.step()
             
             # Training Accuracy
+            class_predictions = torch.argmax(scores, dim=-1)
+            accuracy = torch.sum(torch.eq(class_predictions, self.train_labels).long()).item() / len(self.train_labels)
+            self.metrics["Train Acc"].append(accuracy)
             if epoch % 10 == 0:
-                class_predictions = torch.argmax(scores, dim=-1)
-                accuracy = torch.sum(torch.eq(class_predictions, self.train_labels).long()).item() / len(self.train_labels)
-                print((f'GAT training: epoch={epoch + 1} | Train acc={accuracy} | '
-                       f'Classification loss={self.loss_classification["train"][epoch]} | '
-                       f'Reg loss={self.loss_regularization["train"][epoch] if reg_ca > 0 else "NA"}'
+                print((f'GAT training: epoch={epoch + 1} | Train acc={np.round(accuracy, 5)} | '
+                       f'Classification loss={np.round(self.loss["Classification"]["train"][epoch], 5)} | '
+                       f'Reg loss={np.round(self.loss["Regularization"]["train"][epoch], 5) if reg_ca > 0 else "NA"}'
                        ))
 
             # Validation loop
@@ -476,16 +503,17 @@ class PyCySCIData:
                 
                 outputs = self.mgat(data1, data2, self.graph)
                 scores = outputs[0].index_select(0, self.valid)
-                loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.val_labels, mode = "valid")
+                loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.val_labels, normalize = normalize, mode = "valid")
 
                 # Validation Accuracy
                 class_predictions = torch.argmax(scores, dim=-1)
                 accuracy = torch.sum(torch.eq(class_predictions, self.val_labels).long()).item() / len(self.val_labels)
+                self.metrics["Valid Acc"].append(accuracy)
                 
                 if epoch % 10 == 0:
-                    print((f'GAT training: epoch={epoch + 1} | Val acc={accuracy} | '
-                           f'Classification loss={self.loss_classification["valid"][epoch]} | '
-                           f'Reg loss={self.loss_regularization["valid"][epoch] if reg_ca > 0 else "NA"}'
+                    print((f'GAT training: epoch={epoch + 1} | Val acc={np.round(accuracy, 5)} | '
+                           f'Classification loss={np.round(self.loss["Classification"]["valid"][epoch], 5)} | '
+                           f'Reg loss={np.round(self.loss["Regularization"]["valid"][epoch], 5) if reg_ca > 0 else "NA"}'
                            ))
 
                 # The "patience" logic - should we break out from the training loop? If either validation acc keeps going up
@@ -539,6 +567,8 @@ class PyCySCIData:
                                  inference = self.inference.detach().numpy(),
                                  technology = self.technology,
                                  predictions = predictions,
+                                 loss = self.loss,
+                                 metrics = self.metrics,
                                  cell_types = np.concatenate((self.data1.cell_types, self.data2.cell_types)),
                                  sample_index = np.concatenate((self.data1.sample_index, self.data2.sample_index))
                                  )
