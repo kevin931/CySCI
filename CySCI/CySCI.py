@@ -9,6 +9,8 @@ from CySCI.graph import NNGraph
 import CySCI.dirichlet
 from PyCytoData import PyCytoData
 
+import os
+
 from numpy.typing import NDArray, ArrayLike
 from typing import Literal, Optional, Self, Callable
 
@@ -76,6 +78,9 @@ class PyCySCIResults(PyCytoData):
         :param path: The directory in which all files should be save.
         :type path: str
         """
+        
+        if not os.path.isdir(path):
+            os.makedirs(path)
         
         ## Save Results
         df: pd.DataFrame = pd.DataFrame({"Index": self.index,
