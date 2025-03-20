@@ -435,6 +435,47 @@ class PyCySCIData:
         return self
     
     
+    def save_train_test_val(self, directory: str):
+        """Save the train-test-split indices.
+
+        This function allows the indices for train, test, valid, and inference indices of the
+        input dataset. This allows reproducibility as well as testing parameters during
+        multiple sessions without setting the same seed.
+
+        :param directory: The directory in which the indices will be saved.
+        :type directory: str
+        """
+        if not os.path.isdir(directory):
+            os.makedirs(directory)
+        
+        np.savetxt(f"{directory}/train.txt", self.train.detach().numpy(), delimiter="\t", fmt = "%d")
+        np.savetxt(f"{directory}/test.txt", self.test.detach().numpy(), delimiter="\t", fmt = "%d")
+        np.savetxt(f"{directory}/valid.txt", self.valid.detach().numpy(), delimiter="\t", fmt = "%d")
+        np.savetxt(f"{directory}/inference.txt", self.inference.detach().numpy(), delimiter="\t", fmt = "%d")
+        
+        return self
+    
+    
+    def train_test_val_from_file(self, directory: str):
+        """Load the train-test-val-split indices from pre-saved files.
+
+        This function loads the indices for train, test, valid, and inference indices of the
+        input dataset from previously saved files. The inputs are assumed to be saved using
+        the `save_train_test_val` method in this class.
+
+        :param directory: The directory in which the indices will be save.
+        :type directory: str
+        """
+        self.train = torch.tensor(np.loadtxt(f"{directory}/train.txt", dtype = int, delimiter="\t"), device=self.device, dtype=torch.long)
+        self.valid = torch.tensor(np.loadtxt(f"{directory}/valid.txt", dtype = int, delimiter="\t"), device=self.device, dtype=torch.long)
+        self.test = torch.tensor(np.loadtxt(f"{directory}/test.txt", dtype = int, delimiter="\t"), device=self.device, dtype=torch.long)
+        self.inference = torch.tensor(np.loadtxt(f"{directory}/inference.txt", dtype = int, delimiter="\t"), device=self.device, dtype=torch.long)
+        
+        self.train_labels = self.cell_types_int.index_select(0, self.train)
+        self.val_labels = self.cell_types_int.index_select(0, self.valid)
+        self.test_labels = self.cell_types_int.index_select(0, self.test)
+        
+        return self
         
         
     def _compute_loss(self,
