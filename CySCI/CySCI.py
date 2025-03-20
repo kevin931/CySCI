@@ -265,14 +265,9 @@ class PyCySCIData:
         self._data2_test: torch.Tensor|None = None
         self._data2_valid: torch.Tensor|None = None
         
-        # Loss
-        self.loss: dict[str, dict] = {"Total": {"train": [], "valid": []}, 
-                                      "Classification": {"train": [], "valid": [], "max": 0.0},
-                                      "Regularization": {"train": [], "valid": [], "max": 0.0}}
-        
-        # Metrics
-        self.metrics: dict[str, list[float]] = {"Train Acc": [],
-                                                "Valid Acc": []}
+        # Loss and metrics
+        self.loss: dict[str, dict]        
+        self.metrics: dict[str, list[float]]
         
         
     def train_test_val_split_by_source(self,
@@ -522,6 +517,12 @@ class PyCySCIData:
         
         # Constants: Stopping criteria
         BEST_VAL_PERF, BEST_VAL_LOSS, PATIENCE_CNT = [0, 0, 0]
+        
+        self.loss = {"Total": {"train": [], "valid": []}, 
+                     "Classification": {"train": [], "valid": [], "max": 0.0},
+                     "Regularization": {"train": [], "valid": [], "max": 0.0}}
+        self.metrics = {"Train Acc": [],
+                        "Valid Acc": []}
 
         # Start the training procedure
         for epoch in range(max_epochs):
