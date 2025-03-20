@@ -432,10 +432,19 @@ class PyCySCIData:
         self.val_labels = self.cell_types_int.index_select(0, self.valid)
         self.test_labels = self.cell_types_int.index_select(0, self.test)
         
-        return self   
+        return self
     
     
-    def _compute_loss(self, scores, outputs, dr, reg_dr, reg_ca, labels: torch.Tensor,
+        
+        
+    def _compute_loss(self,
+                      scores,
+                      outputs,
+                      dr: bool,
+                      reg_dr: float,
+                      reg_ca: float,
+                      reg_ca_dist: bool,
+                      labels: torch.Tensor,
                       normalize: bool = True,
                       mode: Literal["train", "valid"] = "train"):
         loss = self.loss_fn_classification(scores, labels)
@@ -449,8 +458,24 @@ class PyCySCIData:
             probs = nn.functional.softmax(outputs[0], dim=1)
             reg_loss = torch.tensor(0.0)
             for subject in self.subjects:
-                data1_proportion_vector = torch.mean(probs[np.where(self.data1.sample_index == subject)[0]], 0)
-                data2_proportion_vector = torch.mean(probs[np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells], 0)
+                index1: NDArray = np.where(self.data1.sample_index == subject)[0]
+                index2: NDArray = np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells
+                 
+                if mode == "train":
+                    index1 = np.intersect1d(index1, self.train)
+                    index2 = np.intersect1d(index2, self.train)
+                else:
+                    index1 = np.intersect1d(index1, self.valid)
+                    index2 = np.intersect1d(index2, self.valid)
+
+                if reg_ca_dist:
+                    data1_proportion_vector = torch.mean(probs[index1], 0)
+                    data2_proportion_vector = torch.mean(probs[index2], 0)
+                else:
+                    data1_proportion_vector = torch.unique(torch.argmax(probs[index1], 1), return_counts = True)[1]
+                    data1_proportion_vector = data1_proportion_vector/torch.sum(data1_proportion_vector)
+                    data2_proportion_vector = torch.unique(torch.argmax(probs[index2], 1), return_counts = True)[1]
+                    data2_proportion_vector = data2_proportion_vector/torch.sum(data2_proportion_vector)
                 reg_loss += torch.square(torch.dist(data1_proportion_vector, data2_proportion_vector, p=2))
             reg_loss /= len(self.subjects)
             if normalize:
@@ -458,6 +483,8 @@ class PyCySCIData:
             self.loss["Regularization"][mode].append(reg_loss.item())
             
             loss += reg_ca * reg_loss
+        else:
+            self.loss["Regularization"][mode].append(0.0)
             
         self.loss["Total"][mode].append(loss.item())
             
@@ -484,6 +511,7 @@ class PyCySCIData:
             metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
             dr: bool = False,
             reg_ca: float = 1.0,
+            reg_ca_dist: bool = False,
             reg_dr: float = 0.0,
             normalize: bool = True,
             max_epochs: int = 1000,
@@ -529,7 +557,7 @@ class PyCySCIData:
             # Training loop
             outputs = self.mgat(data1, data2, self.graph)
             scores = outputs[0].index_select(0, self.train)
-            loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.train_labels, normalize = normalize, mode = "train")
+            loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, reg_ca_dist, self.train_labels, normalize = normalize, mode = "train")
             
             # Backward
             optimizer.zero_grad()
@@ -551,7 +579,7 @@ class PyCySCIData:
                 
                 outputs = self.mgat(data1, data2, self.graph)
                 scores = outputs[0].index_select(0, self.valid)
-                loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, self.val_labels, normalize = normalize, mode = "valid")
+                loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, reg_ca_dist, self.val_labels, normalize = normalize, mode = "valid")
 
                 # Validation Accuracy
                 class_predictions = torch.argmax(scores, dim=-1)
