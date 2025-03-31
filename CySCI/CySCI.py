@@ -513,9 +513,14 @@ class PyCySCIData:
                     data1_proportion_vector = torch.mean(probs[index1], 0)
                     data2_proportion_vector = torch.mean(probs[index2], 0)
                 else:
-                    data1_proportion_vector = torch.unique(torch.argmax(probs[index1], 1), return_counts = True)[1]
+                    data1_proportion_vector = torch.zeros_like(probs[index1])
+                    data1_proportion_vector[torch.arange(len(index1)), probs[index1].argmax(1)] = 1
+                    data1_proportion_vector = data1_proportion_vector.sum(0)
                     data1_proportion_vector = data1_proportion_vector/torch.sum(data1_proportion_vector)
-                    data2_proportion_vector = torch.unique(torch.argmax(probs[index2], 1), return_counts = True)[1]
+                    
+                    data2_proportion_vector = torch.zeros_like(probs[index2])
+                    data2_proportion_vector[torch.arange(len(index2)), probs[index2].argmax(1)] = 1
+                    data2_proportion_vector = data2_proportion_vector.sum(0)
                     data2_proportion_vector = data2_proportion_vector/torch.sum(data2_proportion_vector)
                 reg_loss += torch.square(torch.dist(data1_proportion_vector, data2_proportion_vector, p=2))
             reg_loss /= len(self.subjects)
