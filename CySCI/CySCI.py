@@ -485,6 +485,8 @@ class PyCySCIData:
                       reg_dr: float,
                       reg_ca: float,
                       reg_ca_dist: bool,
+                      prior1: torch.Tensor,
+                      prior2: torch.Tensor,
                       labels: torch.Tensor,
                       normalize: bool = True,
                       mode: Literal["train", "valid"] = "train"):
@@ -515,12 +517,12 @@ class PyCySCIData:
                 else:
                     data1_proportion_vector = torch.zeros_like(probs[index1])
                     data1_proportion_vector[torch.arange(len(index1)), probs[index1].argmax(1)] = 1
-                    data1_proportion_vector = data1_proportion_vector.sum(0)
+                    data1_proportion_vector = data1_proportion_vector.sum(0) + prior1
                     data1_proportion_vector = data1_proportion_vector/torch.sum(data1_proportion_vector)
                     
                     data2_proportion_vector = torch.zeros_like(probs[index2])
                     data2_proportion_vector[torch.arange(len(index2)), probs[index2].argmax(1)] = 1
-                    data2_proportion_vector = data2_proportion_vector.sum(0)
+                    data2_proportion_vector = data2_proportion_vector.sum(0) + prior2
                     data2_proportion_vector = data2_proportion_vector/torch.sum(data2_proportion_vector)
                 reg_loss += torch.square(torch.dist(data1_proportion_vector, data2_proportion_vector, p=2))
             reg_loss /= len(self.subjects)
@@ -559,6 +561,8 @@ class PyCySCIData:
             reg_ca: float = 1.0,
             reg_ca_dist: bool = False,
             reg_dr: float = 0.0,
+            prior1: ArrayLike|None = None,
+            prior2: ArrayLike|None = None,
             normalize: bool = True,
             max_epochs: int = 1000,
             patience: int = 20) -> Self:
@@ -572,6 +576,14 @@ class PyCySCIData:
         
         data1 = torch.tensor(self.data1.expression_matrix, device=self.device, dtype=torch.float32)
         data2 = torch.tensor(self.data2.expression_matrix, device=self.device, dtype=torch.float32)
+        
+        if prior1 is None:
+            prior1 = np.repeat(0.0, self.n_cell_types)
+        if prior2 is None:
+            prior2 = np.repeat(0.0, self.n_cell_types)
+            
+        prior1 = torch.tensor(prior1, device=self.device, dtype=torch.float32)
+        prior2 = torch.tensor(prior2, device=self.device, dtype=torch.float32)
 
         # encoders
         layer_sizes_list = [[data1.shape[1], 64, 16],
@@ -603,7 +615,10 @@ class PyCySCIData:
             # Training loop
             outputs = self.mgat(data1, data2, self.graph)
             scores = outputs[0].index_select(0, self.train)
-            loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, reg_ca_dist, self.train_labels, normalize = normalize, mode = "train")
+            loss = self._compute_loss(scores = scores, outputs = outputs, dr = dr, reg_dr = reg_dr,
+                                      reg_ca = reg_ca, reg_ca_dist = reg_ca_dist, prior1 = prior1,
+                                      prior2 = prior2, labels = self.val_labels, normalize = normalize,
+                                      mode = "train")
             
             # Backward
             optimizer.zero_grad()
@@ -625,7 +640,10 @@ class PyCySCIData:
                 
                 outputs = self.mgat(data1, data2, self.graph)
                 scores = outputs[0].index_select(0, self.valid)
-                loss = self._compute_loss(scores, outputs, dr, reg_dr, reg_ca, reg_ca_dist, self.val_labels, normalize = normalize, mode = "valid")
+                loss = self._compute_loss(scores = scores, outputs = outputs, dr = dr, reg_dr = reg_dr,
+                                          reg_ca = reg_ca, reg_ca_dist = reg_ca_dist, prior1 = prior1,
+                                          prior2 = prior2, labels = self.val_labels, normalize = normalize,
+                                          mode = "valid")
 
                 # Validation Accuracy
                 class_predictions = torch.argmax(scores, dim=-1)
