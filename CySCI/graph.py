@@ -109,7 +109,7 @@ class NNGraph():
         return edge_index
 
 
-    def fit_transform(self):
+    def fit_transform(self, build_edge_index: bool = True):
         if self.metric == "spearman":
             self.data1.expression_matrix = rankdata(self.data1.expression_matrix, axis = 1)
             self.data1.expression_matrix = self.data1.expression_matrix - np.mean(self.data1.expression_matrix, axis = 1)
@@ -130,7 +130,8 @@ class NNGraph():
         G21 += self.data1.n_cells 
          
         graph = np.vstack((np.hstack((G1, G21)), np.hstack((G12, G2))))
-        graph = self._build_edge_index(graph, self.data1.n_cells + self.data2.n_cells)
+        if build_edge_index:
+            graph = self._build_edge_index(graph, self.data1.n_cells + self.data2.n_cells)
         
-        return graph
+        return graph.astype(dtype = int)
         
