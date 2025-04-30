@@ -397,9 +397,13 @@ class Autoencoder(nn.Module):
 
 
 class MultiSourcesGAT(nn.Module):
-    def __init__(self, layer_sizes_list, num_of_layers, num_heads_per_layer, num_features_per_layer,
+    def __init__(self,
+                 layer_sizes_list,
+                 num_features_per_layer,
+                 num_of_layers = 2,
+                 num_heads_per_layer = [8,1],
                  ae_input_dim: int|None = None,
-                 run_ae: bool = True,
+                 run_ae: bool = False,
                  ae_latent_dim: int = 2,
                  add_skip_connection: bool = True,
                  dropout: float = 0.6):
