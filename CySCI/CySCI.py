@@ -26,8 +26,9 @@ class PyCySCIResults(PyCytoData):
                  test: ArrayLike,
                  inference: ArrayLike,
                  predictions: ArrayLike,
-                 loss: dict[str, dict],
-                 metrics: dict[str, list[float]],
+                 mgat: MultiSourcesGAT|None = None,
+                 loss: dict[str, dict]|None = None,
+                 metrics: dict[str, list[float]]|None = None,
                  embedding: ArrayLike | None = None,
                  channels: ArrayLike | None = None,
                  cell_types: ArrayLike | None = None,
@@ -49,8 +50,9 @@ class PyCySCIResults(PyCytoData):
         self.inference: NDArray = np.array(inference)
         self.predictions: NDArray = np.array(predictions)
         self.embedding: NDArray = np.array(embedding)
-        self.loss: dict[str, dict] = loss
-        self.metrics: dict[str, list[float]] = metrics
+        self.loss: dict[str, dict]|None = loss
+        self.metrics: dict[str, list[float]]|None = metrics
+        self.mgat: MultiSourcesGAT|None = mgat
         
         
     def estimate_abundance(self, sample: str|None = None, technology: str|None = None):
@@ -690,16 +692,36 @@ class PyCySCIData:
         return self.transform()
         
     
-    def transform(self) -> PyCySCIResults:
+    def transform(self, mc_dropout: int = 0) -> PyCySCIResults:
         data1: torch.Tensor = torch.tensor(self.data1.expression_matrix, device=self.device, dtype=torch.float32)
         data2: torch.Tensor = torch.tensor(self.data2.expression_matrix, device=self.device, dtype=torch.float32)
         
-        output: tuple[torch.Tensor, torch.Tensor, torch.Tensor] = self.mgat(data1, data2, self.graph)
-        # embedding: torch.Tensor = results[2]
-        scores_all: torch.Tensor = torch.argmax(output[0], dim=-1)
-        predictions: list[str] = [self.cell_types_id_reverse[int(x)] for x in scores_all]
+        output: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+        self.mgat.eval()
+        predictions: list[list[str]] = []
+        
+        # Predictions
+        with torch.no_grad():
+            if mc_dropout > 1:
+                for m in self.mgat.modules():
+                    if m.__class__.__name__ == "Dropout":
+                        m.train()
                 
-        results = PyCySCIResults(self.embeddings.detach().numpy(),
+                output = self.mgat(data1, data2, self.graph)
+                scores_all: torch.Tensor = torch.argmax(output[0], dim=-1)
+                predictions.append([self.cell_types_id_reverse[int(x)] for x in scores_all])
+                
+                for i in range(mc_dropout-1):
+                    temp = self.mgat(data1, data2, self.graph)
+                    scores_all: torch.Tensor = torch.argmax(temp[0], dim=-1)
+                    predictions.append([self.cell_types_id_reverse[int(x)] for x in scores_all])
+                        
+            else:
+                output = self.mgat(data1, data2, self.graph)
+                scores_all: torch.Tensor = torch.argmax(output[0], dim=-1)
+                predictions.append([self.cell_types_id_reverse[int(x)] for x in scores_all])
+                
+        results = PyCySCIResults(output[0].detach().numpy(),
                                  index = self.index,
                                  train = self.train.detach().numpy(),
                                  test = self.test.detach().numpy(),
@@ -707,6 +729,7 @@ class PyCySCIData:
                                  inference = self.inference.detach().numpy(),
                                  technology = self.technology,
                                  predictions = predictions,
+                                 mgat = self.mgat,
                                  loss = self.loss,
                                  metrics = self.metrics,
                                  cell_types = np.concatenate((self.data1.cell_types, self.data2.cell_types)),
