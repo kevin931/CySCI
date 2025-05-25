@@ -14,7 +14,7 @@ class NNGraph():
                  data2: PyCytoData,
                  shared_channels: NDArray,
                  n_neighbors: int = 5,
-                 metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'] = "spearman"):
+                 metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'] = "angular"):
         
         """A Nearest Neighborhood graph.
         """
@@ -110,11 +110,11 @@ class NNGraph():
 
 
     def fit_transform(self, build_edge_index: bool = True):
-        if self.metric == "spearman":
+        if self.rank:
             self.data1.expression_matrix = rankdata(self.data1.expression_matrix, axis = 1)
-            self.data1.expression_matrix = self.data1.expression_matrix - np.mean(self.data1.expression_matrix, axis = 1)
+            self.data1.expression_matrix = self.data1.expression_matrix - np.mean(self.data1.expression_matrix, axis = 1).reshape(self.data1.n_cells, 1)
             self.data2.expression_matrix = rankdata(self.data2.expression_matrix, axis = 1)
-            self.data2.expression_matrix = self.data2.expression_matrix - np.mean(self.data1.expression_matrix, axis = 1)
+            self.data2.expression_matrix = self.data2.expression_matrix - np.mean(self.data2.expression_matrix, axis = 1).reshape(self.data2.n_cells, 1)
         
         data1_shared = self.data1.subset(channels = self.shared_channels, in_place=False)
         data2_shared = self.data2.subset(channels = self.shared_channels, in_place=False)
