@@ -8,6 +8,7 @@ from CySCI.GAT import MultiSourcesGAT
 from CySCI.graph import NNGraph
 import CySCI.dirichlet
 from PyCytoData import PyCytoData
+from CytofDR.dr import Reductions
 
 import os
 
@@ -89,10 +90,9 @@ class PyCySCIResults(PyCytoData):
                                          "Technology": self.technology,
                                          "Sample_Index": self.sample_index,
                                          "Cell_Types": self.cell_types,
-                                         "Predictions": self.predictions,
                                          "Dataset": np.full(self.n_cells, "Train", dtype="object")})
         
-        # Train Test Valid
+        ## Save Results
         df.loc[self.test, "Dataset"] = "Test"
         df.loc[self.valid, "Dataset"]= "Valid"
         if len(self.inference) > 0:
@@ -106,21 +106,49 @@ class PyCySCIResults(PyCytoData):
             for method in self.reductions.reductions.keys():
                 channels = [method + str(i + 1) for i in range(2)]
                 df[channels] = self.reductions.reductions[method]
+                
+        # Predictions
+        df[["Predictions" + str(x+1) for x in range(len(self.predictions))]] = np.array(self.predictions).T
         
         df.to_csv(f"{path}/results.csv" , index = False)
         
-        ## Save Loss Values
-        df_loss: pd.DataFrame = pd.DataFrame({"Iter": np.arange(len(self.loss["Total"]["train"]))+1,
-                                              "Total_train": self.loss["Total"]["train"],
-                                              "Total_valid": self.loss["Total"]["valid"],
-                                              "Classification_train": self.loss["Classification"]["train"],
-                                              "Classification_valid": self.loss["Classification"]["valid"],
-                                              "Regularization_train": self.loss["Regularization"]["train"],
-                                              "Regularization_valid": self.loss["Regularization"]["valid"],
-                                              "Acc_train": self.metrics["Train Acc"],
-                                              "Acc_valid": self.metrics["Valid Acc"]})
+        ## Save Model
+        if self.mgat is not None:
+            torch.save(self.mgat.state_dict(), f"{path}/model.pt")
         
-        df_loss.to_csv(f"{path}/loss.csv" , index = False)
+        ## Save Loss Values
+        if self.loss is not None and self.metrics is not None:
+            df_loss: pd.DataFrame = pd.DataFrame({"Iter": np.arange(len(self.loss["Total"]["train"]))+1,
+                                                "Total_train": self.loss["Total"]["train"],
+                                                "Total_valid": self.loss["Total"]["valid"],
+                                                "Classification_train": self.loss["Classification"]["train"],
+                                                "Classification_valid": self.loss["Classification"]["valid"],
+                                                "Regularization_train": self.loss["Regularization"]["train"],
+                                                "Regularization_valid": self.loss["Regularization"]["valid"],
+                                                "Acc_train": self.metrics["Train Acc"],
+                                                "Acc_valid": self.metrics["Valid Acc"]})
+            
+            df_loss.to_csv(f"{path}/loss.csv" , index = False)
+        
+        
+    @staticmethod
+    def load_PyCySCIResults(path: str):
+        df: pd.DataFrame = pd.read_csv(f"{path}/results.csv")
+        
+        data: PyCySCIResults = PyCySCIResults(expression_matrix=df.filter(regex="Embedding").to_numpy(),
+                                              index = df["Index"].to_numpy(),
+                                              technology=df["Technology"].to_numpy(),
+                                              train = np.where(df["Dataset"] == "Train")[0],
+                                              test = np.where(df["Dataset"] == "Train")[0],
+                                              valid = np.where(df["Dataset"] == "Train")[0],
+                                              inference = np.where(df["Dataset"] == "Train")[0],
+                                              predictions = df["Predictions"].to_numpy(),
+                                              cell_types = df["Cell_Types"].to_numpy())
+        
+        if df.filter(regex="UMAP").shape[1] > 0:
+            data.reductions = Reductions().add_reduction(df.filter(regex="UMAP").to_numpy(), "UMAP")
+            
+        return data
         
         
 class PyCySCIData:
@@ -619,7 +647,7 @@ class PyCySCIData:
             scores = outputs[0].index_select(0, self.train)
             loss = self._compute_loss(scores = scores, outputs = outputs, dr = dr, reg_dr = reg_dr,
                                       reg_ca = reg_ca, reg_ca_dist = reg_ca_dist, prior1 = prior1,
-                                      prior2 = prior2, labels = self.val_labels, normalize = normalize,
+                                      prior2 = prior2, labels = self.train_labels, normalize = normalize,
                                       mode = "train")
             
             # Backward
@@ -670,7 +698,7 @@ class PyCySCIData:
                 if PATIENCE_CNT >= patience:
                     break
 
-        self.embeddings = self.mgat(data1, data2, self.graph)[0]
+        # self.embeddings = self.mgat(data1, data2, self.graph)[0]
         return self
     
     
