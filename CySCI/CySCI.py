@@ -266,7 +266,6 @@ class PyCySCIData:
         self._n_shared_channels = len(self.shared_channels)
         
         # Model
-        self.device: str|torch.device = device
         self.graph: torch.Tensor
         self.mgat: MultiSourcesGAT
         self.loss_fn_classification: Callable = nn.CrossEntropyLoss(reduction='mean')
@@ -282,7 +281,7 @@ class PyCySCIData:
         if self.unassigned_cell_types is not None:
             self.inference = torch.tensor(np.where(np.isin(self.cell_types, np.array(self.unassigned_cell_types)))[0], device=self.device, dtype = torch.long)
         else:
-            self.inference = torch.tensor([])
+            self.inference = torch.tensor([], device=self.device)
         
         self.train_labels: torch.Tensor
         self.val_labels: torch.Tensor
@@ -529,17 +528,18 @@ class PyCySCIData:
         if reg_ca > 0:
             # Regularization: Cell proportions within each subject
             probs = nn.functional.softmax(outputs[0], dim=1)
-            reg_loss = torch.tensor(0.0)
+            reg_loss = torch.tensor(0.0, device=self.device)
             for subject in self.subjects:
                 index1: NDArray = np.where(self.data1.sample_index == subject)[0]
                 index2: NDArray = np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells
-                 
+                
+                # TODO: Fix intersect using pytorch without using numpy
                 if mode == "train":
-                    index1 = np.intersect1d(index1, self.train)
-                    index2 = np.intersect1d(index2, self.train)
+                    index1 = np.intersect1d(index1, self.train.detach())
+                    index2 = np.intersect1d(index2, self.train.detach())
                 else:
-                    index1 = np.intersect1d(index1, self.valid)
-                    index2 = np.intersect1d(index2, self.valid)
+                    index1 = np.intersect1d(index1, self.valid.detach())
+                    index2 = np.intersect1d(index2, self.valid.detach())
 
                 if reg_ca_dist:
                     data1_proportion_vector = torch.mean(probs[index1], 0)
@@ -552,6 +552,8 @@ class PyCySCIData:
                     
                     data2_proportion_vector = torch.zeros_like(probs[index2])
                     data2_proportion_vector[torch.arange(len(index2)), probs[index2].argmax(1)] = 1
+                    
+                    # data2_proportion_vector[torch.arange(len(index2)), nn.functional.gumbel_softmax(probs[index2], hard = True)] = 1
                     data2_proportion_vector = data2_proportion_vector.sum(0) + prior2
                     data2_proportion_vector = data2_proportion_vector/torch.sum(data2_proportion_vector)
                 reg_loss += torch.square(torch.dist(data1_proportion_vector, data2_proportion_vector, p=2))
@@ -602,7 +604,8 @@ class PyCySCIData:
                                           data2 = self.data2,
                                           shared_channels = self.shared_channels,
                                           n_neighbors = n_neighbors,
-                                          metric = metric).fit_transform(), dtype=torch.long)
+                                          metric = metric).fit_transform(),
+                                  dtype=torch.long, device=self.device)
         
         data1 = torch.tensor(self.data1.expression_matrix, device=self.device, dtype=torch.float32)
         data2 = torch.tensor(self.data2.expression_matrix, device=self.device, dtype=torch.float32)
