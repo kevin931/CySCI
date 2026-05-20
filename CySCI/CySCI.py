@@ -139,10 +139,10 @@ class PyCySCIResults(PyCytoData):
                                               index = df["Index"].to_numpy(),
                                               technology=df["Technology"].to_numpy(),
                                               train = np.where(df["Dataset"] == "Train")[0],
-                                              test = np.where(df["Dataset"] == "Train")[0],
-                                              valid = np.where(df["Dataset"] == "Train")[0],
-                                              inference = np.where(df["Dataset"] == "Train")[0],
-                                              predictions = df["Predictions"].to_numpy(),
+                                              test = np.where(df["Dataset"] == "Test")[0],
+                                              valid = np.where(df["Dataset"] == "Valid")[0],
+                                              inference = np.where(df["Dataset"] == "Inference")[0],
+                                              predictions = df.filter(regex="Predictions").to_numpy(),
                                               cell_types = df["Cell_Types"].to_numpy())
         
         if df.filter(regex="UMAP").shape[1] > 0:
@@ -195,7 +195,7 @@ class PyCySCIData:
         
         # Finding shared cell types
         cell_types1: NDArray = np.unique(self.data1.cell_types)
-        cell_types2: NDArray = np.unique(self.data1.cell_types)
+        cell_types2: NDArray = np.unique(self.data2.cell_types)
         shared_cell_types: NDArray = np.intersect1d(cell_types1, cell_types2)
         
         if len(shared_cell_types) == 0:
@@ -235,7 +235,7 @@ class PyCySCIData:
             self._shared_channels = np.intersect1d(self.data1.lineage_channels, self.data2.lineage_channels)
         else:
             shared_channels = np.array(shared_channels)
-            if not (np.all(shared_channels in self.data1.channels) and np.all(shared_channels in self.data2.channels)):
+            if not (np.isin(shared_channels, self.data1.channels).all() and np.isin(shared_channels, self.data2.channels).all()):
                 raise ValueError("Some of the channels do not exist in either of the samples. Please check the `.lineage_channels` attributes for channel naming.")
             self._shared_channels = shared_channels
             
@@ -635,7 +635,7 @@ class PyCySCIData:
         optimizer = Adam(self.mgat.parameters(), lr=5e-3, weight_decay=5e-4)
         
         # Constants: Stopping criteria
-        BEST_VAL_PERF, BEST_VAL_LOSS, PATIENCE_CNT = [0, 0, 0]
+        BEST_VAL_PERF, BEST_VAL_LOSS, PATIENCE_CNT = [0, float("inf"), 0]
         
         self.loss = {"Total": {"train": [], "valid": []}, 
                      "Classification": {"train": [], "valid": [], "max": 0.0},
@@ -676,7 +676,7 @@ class PyCySCIData:
                 loss = self._compute_loss(scores = scores, outputs = outputs, dr = dr, reg_dr = reg_dr,
                                           reg_ca = reg_ca, reg_ca_dist = reg_ca_dist, prior1 = prior1,
                                           prior2 = prior2, labels = self.val_labels, normalize = normalize,
-                                          mode = "valid")
+                                          epoch = epoch, mode = "valid")
 
                 # Validation Accuracy
                 class_predictions = torch.argmax(scores, dim=-1)
@@ -787,7 +787,7 @@ class PyCySCIData:
     
     @shared_channels.setter
     def shared_channels(self, shared_channels):
-        if not (np.all(shared_channels in self.data1.channels) and np.all(shared_channels in self.data2.channels)):
+        if not (np.isin(shared_channels, self.data1.channels).all() and np.isin(shared_channels, self.data2.channels).all()):
             raise ValueError("Some of the channels do not exist in either of the samples. Please check the `.lineage_channels` attributes for channel naming.")
         
         self._shared_channels = shared_channels
