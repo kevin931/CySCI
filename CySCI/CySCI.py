@@ -60,9 +60,9 @@ class PyCySCIResults(PyCytoData):
         
         id: NDArray = np.repeat(1, self.n_cells)
         if sample is not None:
-            id = np.logical_and(id, np.isin(sample, self.sample_index))
+            id = np.logical_and(id, np.isin(self.sample_index, sample))
         if technology is not None:
-            id = np.logical_and(id, np.isin(technology, self.technology))
+            id = np.logical_and(id, np.isin(self.technology, technology))
         # Dirichlet MLE
         mle = CySCI.dirichlet.mle(self.expression_matrix[id])
         return mle
@@ -143,7 +143,8 @@ class PyCySCIResults(PyCytoData):
                                               valid = np.where(df["Dataset"] == "Valid")[0],
                                               inference = np.where(df["Dataset"] == "Inference")[0],
                                               predictions = df.filter(regex="Predictions").to_numpy(),
-                                              cell_types = df["Cell_Types"].to_numpy())
+                                              cell_types = df["Cell_Types"].to_numpy(),
+                                              sample_index = df["Sample_Index"].to_numpy())
         
         if df.filter(regex="UMAP").shape[1] > 0:
             data.reductions = Reductions().add_reduction(df.filter(regex="UMAP").to_numpy(), "UMAP")
@@ -596,17 +597,14 @@ class PyCySCIData:
         pass to monitor convergence. Training and validation losses and accuracies are
         recorded in ``self.loss`` and ``self.metrics``.
 
-        The total loss is a weighted sum of up to three components:
+        The total loss is a weighted sum of two components:
 
         1. **Classification loss** — cross-entropy on the shared cell types in the training split.
         2. **Cell abundance (CA) regularization** (``reg_ca``) — penalizes the squared L2 distance
            between the cell-type proportion vectors of ``data1`` and ``data2`` within each subject,
            encouraging the model to produce consistent cell-type assignments across sources.
-           Proportions are estimated via Gumbel-Softmax with an annealing temperature (default)
-           or soft mean probabilities (``reg_ca_dist=True``).
-        3. **Dimension reduction (DR) regularization** (``reg_dr``, requires ``dr=True``) —
-           autoencoder reconstruction loss on the GAT output, producing a 2-D embedding as a
-           side product of training.
+           Proportions are estimated as the mean of softmax probabilities (``reg_ca_dist=True``)
+           or via hard argmax one-hot encoding with a Dirichlet prior (``reg_ca_dist=False``).
 
         All loss components are optionally normalized by their running maximum to keep them on
         a comparable scale (``normalize=True``).
@@ -620,9 +618,8 @@ class PyCySCIData:
             Set to ``0`` to disable.
         :type reg_ca: float, optional
         :param reg_ca_dist: If ``True``, estimates cell-type proportions as the mean of softmax
-            probabilities (soft assignment). If ``False`` (default), uses Gumbel-Softmax hard
-            assignments with a Dirichlet prior, which more directly models discrete cell-type
-            counts and is more robust to sparse cell types.
+            probabilities (soft assignment). If ``False`` (default), uses hard argmax one-hot
+            encoding with a Dirichlet prior.
         :type reg_ca_dist: bool, optional
         :param prior1: Dirichlet pseudocounts for ``data1`` cell-type proportions, of length
             ``n_cell_types``, defaults to ``None`` (all zeros). Only used when
@@ -670,7 +667,6 @@ class PyCySCIData:
             num_of_layers=2,
             num_heads_per_layer=[8, 1],
             num_features_per_layer=[16, 8, self.n_cell_types],
-            run_ae=dr,
             ae_input_dim=self.n_cell_types,
             add_skip_connection=True,
             dropout=0.6,
@@ -729,7 +725,7 @@ class PyCySCIData:
                 
                 outputs = self.mgat(data1, data2, self.graph)
                 scores = outputs[0].index_select(0, self.valid)
-                loss = self._compute_loss(scores = scores, outputs = outputs, dr = dr, reg_dr = reg_dr,
+                loss = self._compute_loss(scores = scores, outputs = outputs,
                                           reg_ca = reg_ca, reg_ca_dist = reg_ca_dist, prior1 = prior1,
                                           prior2 = prior2, labels = self.val_labels, normalize = normalize,
                                           mode = "valid")
@@ -765,16 +761,25 @@ class PyCySCIData:
                       n_neighbors: int,
                       metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
                       reg_ca: float = 1.0,
+                      reg_ca_dist: bool = True,
+                      prior1: ArrayLike|None = None,
+                      prior2: ArrayLike|None = None,
+                      normalize: bool = True,
                       max_epochs: int = 1000,
-                      patience: int = 20) -> PyCySCIResults:
-        
+                      patience: int = 20,
+                      mc_dropout: int = 0) -> PyCySCIResults:
+
         self.fit(n_neighbors=n_neighbors,
-                 metric = metric,
-                 reg_ca = reg_ca,
-                 max_epochs = max_epochs,
-                 patience = patience)
-        
-        return self.transform()
+                 metric=metric,
+                 reg_ca=reg_ca,
+                 reg_ca_dist=reg_ca_dist,
+                 prior1=prior1,
+                 prior2=prior2,
+                 normalize=normalize,
+                 max_epochs=max_epochs,
+                 patience=patience)
+
+        return self.transform(mc_dropout=mc_dropout)
         
     
     def transform(self, mc_dropout: int = 0) -> PyCySCIResults:
