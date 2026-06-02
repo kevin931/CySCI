@@ -384,7 +384,7 @@ class PyCySCIData:
         
         if stratify_by_types:
             cell_types = cell_types_int[indices]
-            _, counts = np.unique(cell_types_int[indices], return_counts=True)
+            _, counts = np.unique(cell_types_int[indices].cpu().numpy(), return_counts=True)
             
             train_counts: NDArray = np.round(counts*train_pct).astype(int)
             test_counts: NDArray = np.round(counts*test_pct).astype(int)
@@ -477,10 +477,10 @@ class PyCySCIData:
         if not os.path.isdir(directory):
             os.makedirs(directory)
         
-        np.savetxt(f"{directory}/train.txt", self.train.detach().numpy(), delimiter="\t", fmt = "%d")
-        np.savetxt(f"{directory}/test.txt", self.test.detach().numpy(), delimiter="\t", fmt = "%d")
-        np.savetxt(f"{directory}/valid.txt", self.valid.detach().numpy(), delimiter="\t", fmt = "%d")
-        np.savetxt(f"{directory}/inference.txt", self.inference.detach().numpy(), delimiter="\t", fmt = "%d")
+        np.savetxt(f"{directory}/train.txt", self.train.detach().cpu().numpy(), delimiter="\t", fmt = "%d")
+        np.savetxt(f"{directory}/test.txt", self.test.detach().cpu().numpy(), delimiter="\t", fmt = "%d")
+        np.savetxt(f"{directory}/valid.txt", self.valid.detach().cpu().numpy(), delimiter="\t", fmt = "%d")
+        np.savetxt(f"{directory}/inference.txt", self.inference.detach().cpu().numpy(), delimiter="\t", fmt = "%d")
         
         return self
     
@@ -532,14 +532,16 @@ class PyCySCIData:
             for subject in self.subjects:
                 index1: NDArray = np.where(self.data1.sample_index == subject)[0]
                 index2: NDArray = np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells
-                
-                # TODO: Fix intersect using pytorch without using numpy
+
                 if mode == "train":
-                    index1 = np.intersect1d(index1, self.train.detach())
-                    index2 = np.intersect1d(index2, self.train.detach())
+                    index1 = np.intersect1d(index1, self.train.detach().cpu().numpy())
+                    index2 = np.intersect1d(index2, self.train.detach().cpu().numpy())
                 else:
-                    index1 = np.intersect1d(index1, self.valid.detach())
-                    index2 = np.intersect1d(index2, self.valid.detach())
+                    index1 = np.intersect1d(index1, self.valid.detach().cpu().numpy())
+                    index2 = np.intersect1d(index2, self.valid.detach().cpu().numpy())
+
+                if len(index1) == 0 or len(index2) == 0:
+                    continue
 
                 if reg_ca_dist:
                     data1_proportion_vector = torch.mean(probs[index1], 0)
@@ -736,7 +738,7 @@ class PyCySCIData:
                 loss = self._compute_loss(scores = scores, outputs = outputs, dr = dr, reg_dr = reg_dr,
                                           reg_ca = reg_ca, reg_ca_dist = reg_ca_dist, prior1 = prior1,
                                           prior2 = prior2, labels = self.val_labels, normalize = normalize,
-                                          epoch = epoch, mode = "valid")
+                                          mode = "valid")
 
                 # Validation Accuracy
                 class_predictions = torch.argmax(scores, dim=-1)
@@ -812,12 +814,12 @@ class PyCySCIData:
                 scores_all: torch.Tensor = torch.argmax(output[0], dim=-1)
                 predictions.append([self.cell_types_id_reverse[int(x)] for x in scores_all])
                 
-        results = PyCySCIResults(output[0].detach().numpy(),
+        results = PyCySCIResults(output[0].detach().cpu().numpy(),
                                  index = self.index,
-                                 train = self.train.detach().numpy(),
-                                 test = self.test.detach().numpy(),
-                                 valid = self.valid.detach().numpy(),
-                                 inference = self.inference.detach().numpy(),
+                                 train = self.train.detach().cpu().numpy(),
+                                 test = self.test.detach().cpu().numpy(),
+                                 valid = self.valid.detach().cpu().numpy(),
+                                 inference = self.inference.detach().cpu().numpy(),
                                  technology = self.technology,
                                  predictions = predictions,
                                  mgat = self.mgat,
