@@ -598,7 +598,67 @@ class PyCySCIData:
             normalize: bool = True,
             max_epochs: int = 1000,
             patience: int = 20) -> Self:
-        
+        """Fit the CySCI model to the data.
+
+        This method constructs the KNN graph, initializes the ``MultiSourcesGAT`` model, and
+        runs the training loop with patience-based early stopping. Each epoch performs a
+        forward pass and parameter update on the training split, followed by a validation
+        pass to monitor convergence. Training and validation losses and accuracies are
+        recorded in ``self.loss`` and ``self.metrics``.
+
+        The total loss is a weighted sum of up to three components:
+
+        1. **Classification loss** — cross-entropy on the shared cell types in the training split.
+        2. **Cell abundance (CA) regularization** (``reg_ca``) — penalizes the squared L2 distance
+           between the cell-type proportion vectors of ``data1`` and ``data2`` within each subject,
+           encouraging the model to produce consistent cell-type assignments across sources.
+           Proportions are estimated via Gumbel-Softmax with an annealing temperature (default)
+           or soft mean probabilities (``reg_ca_dist=True``).
+        3. **Dimension reduction (DR) regularization** (``reg_dr``, requires ``dr=True``) —
+           autoencoder reconstruction loss on the GAT output, producing a 2-D embedding as a
+           side product of training.
+
+        All loss components are optionally normalized by their running maximum to keep them on
+        a comparable scale (``normalize=True``).
+
+        :param n_neighbors: Number of nearest neighbors used to construct the KNN graph.
+        :type n_neighbors: int
+        :param metric: Distance metric for the KNN graph. One of ``'spearman'``, ``'angular'``,
+            ``'euclidean'``, ``'manhattan'``, ``'hamming'``, or ``'dot'``.
+        :type metric: Literal
+        :param dr: Whether to enable the autoencoder branch for dimension reduction, defaults to
+            ``False``. Must be ``True`` for ``reg_dr`` to have any effect.
+        :type dr: bool, optional
+        :param reg_ca: Weight for the cell abundance regularization term, defaults to ``1.0``.
+            Set to ``0`` to disable.
+        :type reg_ca: float, optional
+        :param reg_ca_dist: If ``True``, estimates cell-type proportions as the mean of softmax
+            probabilities (soft assignment). If ``False`` (default), uses Gumbel-Softmax hard
+            assignments with a Dirichlet prior, which more directly models discrete cell-type
+            counts and is more robust to sparse cell types.
+        :type reg_ca_dist: bool, optional
+        :param reg_dr: Weight for the dimension reduction reconstruction loss, defaults to
+            ``0.0``. Has no effect unless ``dr=True``.
+        :type reg_dr: float, optional
+        :param prior1: Dirichlet pseudocounts for ``data1`` cell-type proportions, of length
+            ``n_cell_types``, defaults to ``None`` (all zeros). Only used when
+            ``reg_ca_dist=False``. Can encode technology-specific expected abundances to
+            prevent penalizing known systematic differences between sources.
+        :type prior1: ArrayLike, optional
+        :param prior2: Dirichlet pseudocounts for ``data2`` cell-type proportions, of length
+            ``n_cell_types``, defaults to ``None`` (all zeros). See ``prior1``.
+        :type prior2: ArrayLike, optional
+        :param normalize: Whether to normalize each loss component by its running maximum during
+            training to keep components on a comparable scale, defaults to ``True``.
+        :type normalize: bool, optional
+        :param max_epochs: Maximum number of training epochs, defaults to ``1000``.
+        :type max_epochs: int, optional
+        :param patience: Number of consecutive epochs without improvement in validation accuracy
+            or validation loss before early stopping, defaults to ``20``.
+        :type patience: int, optional
+        :return: The ``PyCySCIData`` instance itself.
+        :rtype: Self
+        """
         # Tensor Prep
         self.graph = torch.tensor(NNGraph(data1 = self.data1,
                                           data2 = self.data2,
