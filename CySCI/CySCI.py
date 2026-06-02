@@ -510,8 +510,6 @@ class PyCySCIData:
     def _compute_loss(self,
                       scores,
                       outputs,
-                      dr: bool,
-                      reg_dr: float,
                       reg_ca: float,
                       reg_ca_dist: bool,
                       prior1: torch.Tensor,
@@ -523,8 +521,8 @@ class PyCySCIData:
         if normalize:
             loss /= self._max_loss(loss, mode = mode)
         self.loss["Classification"][mode].append(loss.item())
-        if dr and reg_dr > 0:
-            loss += reg_dr*self.loss_fn_reconstruction(outputs[0], outputs[2])
+        # if dr and reg_dr > 0:
+        #     loss += reg_dr*self.loss_fn_reconstruction(outputs[0], outputs[2])
         if reg_ca > 0:
             # Regularization: Cell proportions within each subject
             probs = nn.functional.softmax(outputs[0], dim=1)
@@ -583,10 +581,8 @@ class PyCySCIData:
     def fit(self,
             n_neighbors: int,
             metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
-            dr: bool = False,
             reg_ca: float = 1.0,
-            reg_ca_dist: bool = False,
-            reg_dr: float = 0.0,
+            reg_ca_dist: bool = True,
             prior1: ArrayLike|None = None,
             prior2: ArrayLike|None = None,
             normalize: bool = True,
@@ -620,9 +616,6 @@ class PyCySCIData:
         :param metric: Distance metric for the KNN graph. One of ``'spearman'``, ``'angular'``,
             ``'euclidean'``, ``'manhattan'``, ``'hamming'``, or ``'dot'``.
         :type metric: Literal
-        :param dr: Whether to enable the autoencoder branch for dimension reduction, defaults to
-            ``False``. Must be ``True`` for ``reg_dr`` to have any effect.
-        :type dr: bool, optional
         :param reg_ca: Weight for the cell abundance regularization term, defaults to ``1.0``.
             Set to ``0`` to disable.
         :type reg_ca: float, optional
@@ -631,9 +624,6 @@ class PyCySCIData:
             assignments with a Dirichlet prior, which more directly models discrete cell-type
             counts and is more robust to sparse cell types.
         :type reg_ca_dist: bool, optional
-        :param reg_dr: Weight for the dimension reduction reconstruction loss, defaults to
-            ``0.0``. Has no effect unless ``dr=True``.
-        :type reg_dr: float, optional
         :param prior1: Dirichlet pseudocounts for ``data1`` cell-type proportions, of length
             ``n_cell_types``, defaults to ``None`` (all zeros). Only used when
             ``reg_ca_dist=False``. Can encode technology-specific expected abundances to
@@ -714,7 +704,7 @@ class PyCySCIData:
             # Training loop
             outputs = self.mgat(data1, data2, self.graph)
             scores = outputs[0].index_select(0, self.train)
-            loss = self._compute_loss(scores = scores, outputs = outputs, dr = dr, reg_dr = reg_dr,
+            loss = self._compute_loss(scores = scores, outputs = outputs,
                                       reg_ca = reg_ca, reg_ca_dist = reg_ca_dist, prior1 = prior1,
                                       prior2 = prior2, labels = self.train_labels, normalize = normalize,
                                       mode = "train")
@@ -775,14 +765,12 @@ class PyCySCIData:
                       n_neighbors: int,
                       metric: Literal['spearman', 'angular', 'euclidean', 'manhattan', 'hamming', 'dot'],
                       reg_ca: float = 1.0,
-                      reg_dr: float = 1.0,
                       max_epochs: int = 1000,
                       patience: int = 20) -> PyCySCIResults:
         
         self.fit(n_neighbors=n_neighbors,
                  metric = metric,
                  reg_ca = reg_ca,
-                 reg_dr = reg_dr,
                  max_epochs = max_epochs,
                  patience = patience)
         
