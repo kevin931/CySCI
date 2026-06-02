@@ -530,15 +530,7 @@ class PyCySCIData:
             probs = nn.functional.softmax(outputs[0], dim=1)
             reg_loss = torch.tensor(0.0, device=self.device)
             for subject in self.subjects:
-                index1: NDArray = np.where(self.data1.sample_index == subject)[0]
-                index2: NDArray = np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells
-
-                if mode == "train":
-                    index1 = np.intersect1d(index1, self.train.detach().cpu().numpy())
-                    index2 = np.intersect1d(index2, self.train.detach().cpu().numpy())
-                else:
-                    index1 = np.intersect1d(index1, self.valid.detach().cpu().numpy())
-                    index2 = np.intersect1d(index2, self.valid.detach().cpu().numpy())
+                index1, index2 = self.subject_indices[subject][mode]
 
                 if len(index1) == 0 or len(index2) == 0:
                     continue
@@ -704,6 +696,18 @@ class PyCySCIData:
                      "Regularization": {"train": [], "valid": [], "max": 0.0}}
         self.metrics = {"Train Acc": [],
                         "Valid Acc": []}
+
+        # Precompute subject indices as GPU tensors to avoid repeated numpy ops each epoch
+        self.subject_indices = {}
+        for subject in self.subjects:
+            idx1 = torch.tensor(np.where(self.data1.sample_index == subject)[0],
+                                device=self.device, dtype=torch.long)
+            idx2 = torch.tensor(np.where(self.data2.sample_index == subject)[0] + self.data1.n_cells,
+                                device=self.device, dtype=torch.long)
+            self.subject_indices[subject] = {
+                "train": (idx1[torch.isin(idx1, self.train)], idx2[torch.isin(idx2, self.train)]),
+                "valid": (idx1[torch.isin(idx1, self.valid)], idx2[torch.isin(idx2, self.valid)])
+            }
 
         # Start the training procedure
         for epoch in range(max_epochs):
