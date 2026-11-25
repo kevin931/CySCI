@@ -516,7 +516,7 @@ class PyCySCIData:
                       prior1: torch.Tensor,
                       prior2: torch.Tensor,
                       labels: torch.Tensor,
-                      normalize: bool = True,
+                      normalize: bool = False,
                       mode: Literal["train", "valid"] = "train"):
         loss = self.loss_fn_classification(scores, labels)
         if normalize:
@@ -586,7 +586,7 @@ class PyCySCIData:
             reg_ca_dist: bool = True,
             prior1: ArrayLike|None = None,
             prior2: ArrayLike|None = None,
-            normalize: bool = True,
+            normalize: bool = False,
             max_epochs: int = 1000,
             patience: int = 20) -> Self:
         """Fit the CySCI model to the data.
@@ -764,7 +764,7 @@ class PyCySCIData:
                       reg_ca_dist: bool = True,
                       prior1: ArrayLike|None = None,
                       prior2: ArrayLike|None = None,
-                      normalize: bool = True,
+                      normalize: bool = False,
                       max_epochs: int = 1000,
                       patience: int = 20,
                       mc_dropout: int = 0) -> PyCySCIResults:
