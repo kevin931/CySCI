@@ -1,15 +1,15 @@
 import setuptools
 
-VERSION = "0.0.1"
+VERSION = "0.1.0"
 
 setuptools.setup(
-    name = "PythonTemplate",
+    name = "cysci",
     version = VERSION,
-    description = "A Template for your Python Package",
+    description = "Integrative single-cell analysis in Python",
     long_description_content_type = "text/markdown",
     long_description = open("README.md").read(),
-    packages=["PythonTemplate"],
-    python_requires=">=3.9",
+    packages=["cysci"],
+    python_requires=">=3.11",
     install_requires=[],
     test_requires=["pytest",
                    "pytest-cov",
