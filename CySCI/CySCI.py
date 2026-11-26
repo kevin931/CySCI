@@ -6,7 +6,6 @@ import pandas as pd
 
 from CySCI.GAT import MultiSourcesGAT
 from CySCI.graph import NNGraph
-import CySCI.dirichlet
 from PyCytoData import PyCytoData
 from CytofDR.dr import Reductions
 
@@ -54,18 +53,6 @@ class PyCySCIResults(PyCytoData):
         self.loss: dict[str, dict]|None = loss
         self.metrics: dict[str, list[float]]|None = metrics
         self.mgat: MultiSourcesGAT|None = mgat
-        
-        
-    def estimate_abundance(self, sample: str|None = None, technology: str|None = None):
-        
-        id: NDArray = np.repeat(1, self.n_cells)
-        if sample is not None:
-            id = np.logical_and(id, np.isin(self.sample_index, sample))
-        if technology is not None:
-            id = np.logical_and(id, np.isin(self.technology, technology))
-        # Dirichlet MLE
-        mle = CySCI.dirichlet.mle(self.expression_matrix[id])
-        return mle
     
     
     def save_results(self, path: str):
@@ -163,13 +150,15 @@ class PyCySCIData:
                  exclude_cell_types: Optional[ArrayLike] = None,
                  unassigned_cell_types: Optional[ArrayLike] = None,
                  device: str|torch.device = "cpu"):
-        """A PyCySCIData class for running the CySCI.
+        """A PyCySCIData class for running the CySCI model.
 
         This is the data and estimator class for running the CySCI model. The functionalities include
         data preprocessing (e.g. finding shared channels), train-test-validation split of datasets,
         and fitting the CySCI model using the Scikit-Learn interface. The trained model itself is stored
         within the object itself, and organized results are prepared in a `PyCySCIResults` object 
         returned with the `fit_transform()` and `transform()` methods.
+        
+        The design of the ``PyCySCIData`` class is similarly to that of ``PyCytoData``.
 
         :param data1: The first source of data as a `PyCytoData` object.
         :type data1: PyCytoData
@@ -249,8 +238,6 @@ class PyCySCIData:
         
         # Subjects
         self.subjects = np.unique(self.data1.sample_index)
-        # TODO: Error for when subjects don't agree
-        # TODO: Fix how subjects are handled
         
         # Cell Types
         self.cell_types: NDArray = np.concatenate([self.data1.cell_types, self.data2.cell_types])
@@ -522,8 +509,7 @@ class PyCySCIData:
         if normalize:
             loss /= self._max_loss(loss, mode = mode)
         self.loss["Classification"][mode].append(loss.item())
-        # if dr and reg_dr > 0:
-        #     loss += reg_dr*self.loss_fn_reconstruction(outputs[0], outputs[2])
+
         if reg_ca > 0:
             # Regularization: Cell proportions within each subject
             probs = nn.functional.softmax(outputs[0], dim=1)
@@ -589,25 +575,9 @@ class PyCySCIData:
             normalize: bool = False,
             max_epochs: int = 1000,
             patience: int = 20) -> Self:
-        """Fit the CySCI model to the data.
+        """Fit the CySCI model.
 
-        This method constructs the KNN graph, initializes the ``MultiSourcesGAT`` model, and
-        runs the training loop with patience-based early stopping. Each epoch performs a
-        forward pass and parameter update on the training split, followed by a validation
-        pass to monitor convergence. Training and validation losses and accuracies are
-        recorded in ``self.loss`` and ``self.metrics``.
-
-        The total loss is a weighted sum of two components:
-
-        1. **Classification loss** — cross-entropy on the shared cell types in the training split.
-        2. **Cell abundance (CA) regularization** (``reg_ca``) — penalizes the squared L2 distance
-           between the cell-type proportion vectors of ``data1`` and ``data2`` within each subject,
-           encouraging the model to produce consistent cell-type assignments across sources.
-           Proportions are estimated as the mean of softmax probabilities (``reg_ca_dist=True``)
-           or via hard argmax one-hot encoding with a Dirichlet prior (``reg_ca_dist=False``).
-
-        All loss components are optionally normalized by their running maximum to keep them on
-        a comparable scale (``normalize=True``).
+        This method fits the full CySCI model from graph construction to model fitting.
 
         :param n_neighbors: Number of nearest neighbors used to construct the KNN graph.
         :type n_neighbors: int
@@ -621,12 +591,12 @@ class PyCySCIData:
             probabilities (soft assignment). If ``False`` (default), uses hard argmax one-hot
             encoding with a Dirichlet prior.
         :type reg_ca_dist: bool, optional
-        :param prior1: Dirichlet pseudocounts for ``data1`` cell-type proportions, of length
+        :param prior1: [Deprecated] Dirichlet pseudocounts for ``data1`` cell-type proportions, of length
             ``n_cell_types``, defaults to ``None`` (all zeros). Only used when
             ``reg_ca_dist=False``. Can encode technology-specific expected abundances to
             prevent penalizing known systematic differences between sources.
         :type prior1: ArrayLike, optional
-        :param prior2: Dirichlet pseudocounts for ``data2`` cell-type proportions, of length
+        :param prior2: [Deprecated] Dirichlet pseudocounts for ``data2`` cell-type proportions, of length
             ``n_cell_types``, defaults to ``None`` (all zeros). See ``prior1``.
         :type prior2: ArrayLike, optional
         :param normalize: Whether to normalize each loss component by its running maximum during
@@ -753,7 +723,6 @@ class PyCySCIData:
                 if PATIENCE_CNT >= patience:
                     break
 
-        # self.embeddings = self.mgat(data1, data2, self.graph)[0]
         return self
     
     
@@ -768,6 +737,45 @@ class PyCySCIData:
                       max_epochs: int = 1000,
                       patience: int = 20,
                       mc_dropout: int = 0) -> PyCySCIResults:
+        
+        """Fit the CySCI model and perform inference.
+
+        This method fits the full CySCI model from graph construction to model fitting. It then performs
+        inferenced by calling the ``.transform()`` method with ``mc_dropout``.
+
+        :param n_neighbors: Number of nearest neighbors used to construct the KNN graph.
+        :type n_neighbors: int
+        :param metric: Distance metric for the KNN graph. One of ``'spearman'``, ``'angular'``,
+            ``'euclidean'``, ``'manhattan'``, ``'hamming'``, or ``'dot'``.
+        :type metric: Literal
+        :param reg_ca: Weight for the cell abundance regularization term, defaults to ``1.0``.
+            Set to ``0`` to disable.
+        :type reg_ca: float, optional
+        :param reg_ca_dist: If ``True``, estimates cell-type proportions as the mean of softmax
+            probabilities (soft assignment). If ``False`` (default), uses hard argmax one-hot
+            encoding with a Dirichlet prior.
+        :type reg_ca_dist: bool, optional
+        :param prior1: [Deprecated] Dirichlet pseudocounts for ``data1`` cell-type proportions, of length
+            ``n_cell_types``, defaults to ``None`` (all zeros). Only used when
+            ``reg_ca_dist=False``. Can encode technology-specific expected abundances to
+            prevent penalizing known systematic differences between sources.
+        :type prior1: ArrayLike, optional
+        :param prior2: [Deprecated] Dirichlet pseudocounts for ``data2`` cell-type proportions, of length
+            ``n_cell_types``, defaults to ``None`` (all zeros). See ``prior1``.
+        :type prior2: ArrayLike, optional
+        :param normalize: Whether to normalize each loss component by its running maximum during
+            training to keep components on a comparable scale, defaults to ``True``.
+        :type normalize: bool, optional
+        :param max_epochs: Maximum number of training epochs, defaults to ``1000``.
+        :type max_epochs: int, optional
+        :param patience: Number of consecutive epochs without improvement in validation accuracy
+            or validation loss before early stopping, defaults to ``20``.
+        :type patience: int, optional
+        :param mc_dropout: Number of Monte Carlo Dropout (MC Dropout) iteration to run, defaults to ``20``.
+        :type mc_dropout: int, optional
+        :return: A ``PyCySCIResults`` object.
+        :rtype: PyCySCIResults
+        """
 
         self.fit(n_neighbors=n_neighbors,
                  metric=metric,
