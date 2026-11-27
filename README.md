@@ -1,96 +1,121 @@
-# PythonTemplate
-> A template repository for a Python package
+# CySCI
+> Integrative single-cell analysis in Pythonm
 
-If you're looking for a quick template for your python project, you're at the right palce! This
-is a skeleton project to kickstart (or Press Button Start) your next Python Project on the
-horizon! Simply use the project without worrying about anything else!
+## Installation
 
-For documentation and unittesting, you don't have to use the same framework as I'm using. If
-you don't like it, leave parts of the folder out! No worry: I won't be offended!
-
-## Packages You Will Need
-
-You will need some packages to get started! I recommend using a ``conda`` environment, but
-you can use whatever virtual environment framework you want!
-
-### Python
-
-Duh! You will need a relatively modern (I'm talking 3.7 and up) although the ``setup.py`` specifies
-3.9.
-
-### For Documentation
-
-I use ``sphinx`` and ``readthedocs`` for documentation! You will need to install the following packages:
+Currently, the package is available on GitHub (well, you are reading this: where else can this be?). Simply use the following command for installation:
 
 ```
-sphinx
-sphinx-rtd-theme
-sphinx-git
-sphinxcontrib-autoprogram
-sphinx-autodoc-typehints
+pip install pip@git+https://github.com/kevin931/PyCytoData.git
 ```
 
-### For Unit Testing
+### Dependencies and Packages
 
-You will need the following packages:
+All dependencies should be taken care of by `pip`, but below are the packages that you need:
 
+- `torch`
+- `numpy`
+- `scipy` 
+- `annoy`
+- `PyCytoData`
+
+## Documentation and Examples
+
+For all example, we expect the following:
+
+1. All expression matrices are preprocessed and transform (e.g. Arcsinh for CyTOF data)
+2. Expression matrices follow the tidy data format: Each row is a cell and each column is a channel (e.g. genes or proteins)
+3. There exists a subset of channels that overlap between modalities.
+
+### Data Loading
+
+CySCI makes extensive usage of [`PyCytoData`](https://github.com/kevin931/PyCytoData), which handles IO and analysis of CyTOF data. CySCI extends it by allowing it to work with more single-cell-like data. Suppose your data is structured using csv:
+
+```python
+
+>>> from pycytodata import FileIO
+
+>>> data1 = FileIO.load_expression(files="[path1]",
+                                   col_names = True, delim = ",")
+>>> data2 = FileIO.load_expression(files="[path2]",
+                                   col_names = True, delim = ",")
 ```
-pytest
-pytest-cov
-pytest-mock
-coverage
+
+`data1` and `data2` are both `PyCytoData` objects. Next, we will need to load cell types as the following. We assume that the cells are all ordered and there is an assigned label or unassigned label (e.g. `NA` or `unassigned`) for each: 
+
+```python
+>>> cell_types1 = FileIO.load_delim(files = "[path]")
+>>> cell_types2 = FileIO.load_delim(files = "[path]")
 ```
 
-Technically, only ``pytest`` is strictly necessary if you don't want to use coverage or ``mocker``. 
+Having everything loaded, we can construct our 
 
-## Documentation
-
-I use ``sphinx`` for documentation, which is super easy (well, it takes a little bit of time)! A lot of the 
-``rst`` files I added myself, but to get the basic structure, you will need to run:
-
-```shell
-cd docs
-sphinx-quickstart
+```python
+>>> data1.cell_types = cell_types1
+>>> data2.cell_types = cell_types2
 ```
-This will set up your directory with the proper files, just like mine, and you can copy some of the ``rst`` there!
 
-### I'm a Newbie, what should I do?
+### CySCI Object and Modeling Fitting
 
-I recommend you look through [this guide](https://docs.readthedocs.io/en/stable/intro/getting-started-with-sphinx.html)
+> [!NOTE]
+> For the sake of demonstration, we assume that one modality is CyTOF and the other is scRNA-seq. Unassigned cells are called "unassigned".
 
-### What does documentation look like?
-
-Here is the link to our [repository's documentation](https://pythontemplateproject.readthedocs.io)
-
-### How do I build the documentation locally?
-
-Easy! [Look here!](https://pythontemplateproject.readthedocs.io/en/latest/change/build.html)
+Having loaded your data, we are going to construct a `PyCySCIData` object for modeling fittiing and training:
 
 
-## Unit Tests
+```python
+>>> data = PyCySCIData(data1=data1,
+                       data2=data2,
+                       data1_name="CyTOF",
+                       data2_name="scRNA", unassigned_cell_types="unassigned")
+```
+#### Train-Test Split
 
-[Here is a tutorial](https://pythontemplateproject.readthedocs.io/en/latest/change/build.html) on how to run tests! You may
-also want to look into ``pytest`` for more details!
+If desired, you can perform a train-test-split with the default being 70-15-15:
 
-## What do I need to change?
+```python
+>>> data.train_test_val_split()
+```
+If desired, you can split each modality differently under circumstances when differential throughput exists:
 
-You will need to change a number of things! Don't panic. They're easy!
+```python
+>>> data = data.train_test_val_split_by_source("data1", train_pct=0.05, test_pct=0.9, valid_pct=0.05)
+>>> data = data.train_test_val_split_by_source("data2", train_pct=0.8, test_pct=0.1, valid_pct=0.1)
+```
+Working with CyTOF data, the latter approach may be a good idea for improved efficiencyl.
 
-### Directory and Python
 
-- Change the ``PythonTemplate`` directory to your project name!
-- Put in your own package's details in ``setup.py``.
+#### Model Fitting
 
-### External Services
+We can now proceed to fit the model:
 
-- Create a public GitHub Repo
-- Set up documentation at [ReadTheDocs](https://readthedocs.org/) by linking your repository
-- Register and link your GitHub account at CodeCov for coverage statistics
+```python
+data = data.fit()
+```
+which implements the standard model with default parameters as introduced in the paper. You can tune the following parameters if you wish: `n_neighbors`, `reg_ca`, `max_epochs`, and `patience`. You can read the docstrings for detailed tuning guides.
 
-### Documentation
-- Set up the documentation with ``sphinx`` as documented above. 
-- Go through the documentation in the ``docs`` directory and add and change accordingly.
+#### Inference
 
-### GitHub Actions
-- Change ``line 27`` in ``.github/workflows/ci.yaml`` to your own package name
+After training the model, we need to perform inference by predicting cell types. We use Monte Carlo (MC) Dropout to estimate uncertainty and you have the option to 
+
+```python
+>>> results = data.transform(mc_dropout=100)
+>>> results.save_results("[path_to_folder]")
+```
+
+The `results` object is another `PyCytoData` object, which will give you the option to run downstream DR using `CytofDR` if you wish.
+
+The outputs from the `save_results` method include:
+
+- The trained model
+- A results `csv` with latent scores and predicted cell types
+- A `csv` with loss function values 
+
+All you need is to specify a directory.
+
+
+## Publication and Reference
+
+Our publication is forthcoming!
+
 
