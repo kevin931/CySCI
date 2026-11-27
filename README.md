@@ -1,5 +1,5 @@
 # CySCI
-> Integrative single-cell analysis in Pythonm
+> Integrative single-cell analysis in Python
 
 ## Installation
 
